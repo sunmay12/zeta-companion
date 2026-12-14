@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zeta Companion</title>
+    <link rel="stylesheet" href="panel/style.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">Z</span>
+        <div>
+          <h1 class="brand-name">Zeta Companion</h1>
+          <p class="brand-desc">제타 플레이를 위한 AI 스토리 어시스턴트</p>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2단계: 모든 탭 공통 "대화 불러오기" 바 -->
+    <section class="source-bar" aria-label="대화 불러오기">
+      <button class="btn" id="load-chat" type="button">대화 불러오기</button>
+      <button class="btn btn-ghost btn-small" id="collect-cancel" type="button" hidden>수집 중단</button>
+      <p class="source-status" id="load-status" role="status" aria-live="polite">제타 채팅방에서 눌러 주세요.</p>
+    </section>
+
+    <!-- 4단계: AI 분석 상태 + 설정 -->
+    <section class="ai-bar" aria-label="AI 분석">
+      <div id="ai-status" class="ai-status" role="status" aria-live="polite"></div>
+      <details id="ai-settings" class="ai-settings">
+        <summary>AI 분석 설정 <span id="ai-setting-chip" class="status-chip is-idle">설정 필요</span></summary>
+        <div class="ai-settings-body">
+          <div class="ai-privacy">
+            <strong>분석 및 데이터 전송 안내</strong>
+            <ol>
+              <li>대화 원문과 분석 결과는 이 브라우저의 <code>chrome.storage.local</code>에 저장돼요.</li>
+              <li>AI 분석을 실행하면 분석에 필요한 대화 내용(새 메시지, 이전 분석 요약, 수집한 캐릭터 프로필)이 <b>Google Gemini API로 전송</b>돼요.</li>
+              <li>API Key는 직접 입력하며 GitHub 저장소에는 포함되지 않아요. 단, 브라우저 로컬 저장소는 완벽한 비밀 저장소가 아니라서 이 컴퓨터의 브라우저 데이터나 확장 프로그램을 볼 수 있는 사람은 키에 접근할 수 있어요. 공용 컴퓨터에서는 쓰지 마세요.</li>
+              <li>저장된 데이터는 다른 기기와 자동으로 동기화되지 않아요.</li>
+              <li>AI 분석을 끄면 외부 AI API를 호출하지 않아요.</li>
+            </ol>
+          </div>
+          <label class="ai-check"><input type="checkbox" id="ai-consent" /> 위 내용을 확인했고, 대화 내용을 Gemini API로 전송하는 데 동의해요.</label>
+          <label class="field-label" for="ai-key">Gemini API Key</label>
+          <div class="ai-key-row">
+            <input id="ai-key" class="ai-input" type="password" autocomplete="off" spellcheck="false" placeholder="API Key 붙여넣기" />
+            <button id="ai-key-toggle" class="btn btn-ghost btn-small" type="button" aria-pressed="false">표시</button>
+          </div>
+          <div class="ai-key-row">
+            <button id="ai-key-save" class="btn btn-small" type="button">저장 / 수정</button>
+            <button id="ai-key-delete" class="btn btn-ghost btn-small" type="button">삭제</button>
+          </div>
+          <label class="ai-check"><input type="checkbox" id="ai-enabled" /> AI 분석 사용 (대화를 불러올 때 새 메시지를 자동 분석)</label>
+          <p id="ai-settings-msg" class="ai-msg" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="Zeta Companion 메뉴">
+      <button class="tab is-active" role="tab" id="tab-characters"
+              aria-controls="panel-characters" aria-selected="true" data-tab="characters">등장인물</button>
+      <button class="tab" role="tab" id="tab-story"
+              aria-controls="panel-story" aria-selected="false" tabindex="-1" data-tab="story">스토리 요약</button>
+      <button class="tab" role="tab" id="tab-relations"
+              aria-controls="panel-relations" aria-selected="false" tabindex="-1" data-tab="relations">인물 관계도</button>
+      <button class="tab" role="tab" id="tab-chat"
+              aria-controls="panel-chat" aria-selected="false" tabindex="-1" data-tab="chat">대화</button>
+    </nav>
+
+    <main class="content">
+      <div class="notice">임시 데이터로 표시 중이에요. 실제 채팅 분석은 다음 단계에서 연결됩니다.</div>
+
+      <section class="panel is-active" role="tabpanel" id="panel-characters" aria-labelledby="tab-characters"></section>
+      <section class="panel" role="tabpanel" id="panel-story" aria-labelledby="tab-story" hidden></section>
+      <section class="panel" role="tabpanel" id="panel-relations" aria-labelledby="tab-relations" hidden></section>
+      <section class="panel" role="tabpanel" id="panel-chat" aria-labelledby="tab-chat" hidden></section>
+    </main>
+
+    <!-- 순서 중요: 데이터/저장 → AI 설정·어댑터·Provider → 분석 로직·저장·서비스 → 화면(sidepanel.js) → 프로필 수집 → 분석 화면 -->
+    <script src="panel/data.js"></script>
+    <script src="storage/storage.js"></script>
+    <script src="analysis/aiConfig.js"></script>
+    <script src="analysis/modelAdapter.js"></script>
+    <script src="analysis/geminiProvider.js"></script>
+    <script src="analysis/analysisCore.js"></script>
+    <script src="analysis/analysisPrompt.js"></script>
+    <script src="analysis/analysisResult.js"></script>
+    <script src="storage/aiStore.js"></script>
+    <script src="analysis/analysisService.js"></script>
+    <script src="characters/graphLayout.js"></script>
+    <script src="panel/sidepanel.js"></script>
+    <script src="characters/characters.js"></script>
+    <script src="panel/analysisUi.js"></script>
+  </body>
+</html>

@@ -1,0 +1,688 @@
+// sidepanel.js — 사이드 패널 화면 로직: 탭 전환 + MOCK_DATA 렌더
+// 보안: 데이터는 innerHTML 아닌 textContent로 삽입 (HTML 실행 방지)
+
+// ---------- 작은 DOM 도우미 ----------
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function svgEl(tag, attrs = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+}
+
+// ---------- 1) 등장인물 탭 ----------
+function renderCharacters(container, characters) {
+  container.replaceChildren();
+  for (const c of characters) {
+    const card = el("article", "card");
+
+    const head = el("div", "char-head");
+    head.append(el("div", "avatar", c.name.charAt(0)));
+    const titles = el("div");
+    titles.append(el("h3", "char-name", c.name), el("p", "char-role", c.role));
+    head.append(titles);
+
+    const chips = el("div", "chips");
+    for (const t of c.traits) chips.append(el("span", "chip", t));
+
+    card.append(
+      head,
+      el("p", "field-label", "성격 및 특징"),
+      chips,
+      el("p", "field-label", "사용자와의 관계"),
+      el("p", "field-value", c.relationToUser)
+    );
+    container.append(card);
+  }
+}
+
+// ---------- 2) 스토리 요약 탭 ----------
+function renderStory(container, story) {
+  container.replaceChildren();
+
+  const summary = el("article", "card");
+  summary.append(el("h3", "card-title", "지금까지의 이야기"), el("p", "", story.summary));
+
+  const events = el("article", "card");
+  events.append(el("h3", "card-title", "주요 사건"));
+  const list = el("ol", "timeline");
+  for (const ev of story.events) {
+    const li = el("li");
+    li.append(el("strong", "", ev.title), el("span", "", ev.desc));
+    list.append(li);
+  }
+  events.append(list);
+
+  const current = el("article", "card current-card");
+  current.append(el("h3", "card-title", "현재 상황"), el("p", "", story.current));
+
+  container.append(summary, events, current);
+}
+
+// ---------- 3) 인물 관계도 탭 (순수 SVG) ----------
+const TONE_COLOR = {
+  warm: "var(--warm)",
+  cool: "var(--cool)",
+  neutral: "var(--neutral)",
+  hostile: "var(--hostile)",
+};
+const TONE_LABEL = { warm: "우호", cool: "협력", neutral: "중립", hostile: "적대" };
+
+// 글자 폭 측정(canvas) → 줄바꿈·라벨 상자 크기. 실패 시 graphLayout.js 추정치
+function makeTextMeasure() {
+  try {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const family = getComputedStyle(document.body).fontFamily || "sans-serif";
+    return (text, size, bold) => { ctx.font = `${bold ? 700 : 400} ${size}px ${family}`; return ctx.measureText(text).width; };
+  } catch { return undefined; }
+}
+
+// 배치(위치·줄바꿈·겹침 방지)는 graphLayout.js, 여기선 SVG 그리기만
+// relations: { nodes: [{id, label}], edges: [{from, to, label, tone}] } (x, y 있어도 무시, 재배치)
+function renderRelations(container, relations) {
+  container.replaceChildren();
+  const L = window.ZetaGraphLayout;
+  const lay = L.layoutGraph(relations, { measure: makeTextMeasure(), width: 340 });
+  // 노드별 프로필 이미지 주소(https만). 그리기 전용, 배치엔 미사용
+  const imageOf = new Map();
+  for (const n of relations.nodes || []) {
+    try { const u = new URL(n.image); if (u.protocol === "https:") imageOf.set(n.id, u.href); } catch { /* 이미지 없음 */ }
+  }
+  let nodeSeq = 0;
+
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${lay.width} ${lay.height}`,
+    class: "graph",
+    role: "img",
+    "aria-label": "등장인물 관계도",
+  });
+  // 가로로 넓어져도 글자 크기 유지 → 카드 안 가로 스크롤
+  if (lay.width > 340) { svg.style.width = `${lay.width}px`; svg.style.maxWidth = "none"; }
+
+  // 순서: 선 → 노드 → 라벨 (라벨 배경이 선 위, 노드가 선 위)
+  for (const e of lay.edges) {
+    svg.append(svgEl("path", { d: e.path, class: "edge-line", stroke: TONE_COLOR[e.tone] || TONE_COLOR.neutral }));
+  }
+  for (const n of lay.nodes) {
+    svg.append(svgEl("circle", { cx: n.x, cy: n.y, r: n.r, class: "node-circle" }));
+    const imgUrl = imageOf.get(n.id);
+    if (imgUrl) {
+      // 프로필 이미지: 기존 원 안 clip. 로드 실패 시 제거 → 기존 모양 유지
+      const cid = `node-clip-${nodeSeq++}`;
+      const cp = svgEl("clipPath", { id: cid });
+      cp.append(svgEl("circle", { cx: n.x, cy: n.y, r: n.r }));
+      const im = svgEl("image", {
+        x: n.x - n.r, y: n.y - n.r, width: n.r * 2, height: n.r * 2, href: imgUrl,
+        preserveAspectRatio: "xMidYMid slice", "clip-path": `url(#${cid})`, class: "node-image", referrerpolicy: "no-referrer",
+      });
+      im.addEventListener("load", () => im.classList.add("is-loaded"));
+      im.addEventListener("error", () => { im.remove(); cp.remove(); });
+      svg.append(cp, im);
+    }
+    const t = svgEl("text", { class: imgUrl ? "node-text on-image" : "node-text" });
+    n.lines.forEach((line, i) => {
+      const ts = svgEl("tspan", { x: n.x, y: n.y + (i - (n.lines.length - 1) / 2) * L.NODE_LH });
+      ts.textContent = line;
+      t.append(ts);
+    });
+    svg.append(t);
+  }
+  for (const e of lay.edges) {
+    const lb = e.label;
+    const g = svgEl("g", { class: "edge-label-group" });
+    g.append(svgEl("rect", {
+      x: lb.x - lb.w / 2, y: lb.y - lb.h / 2, width: lb.w, height: lb.h, rx: 6,
+      class: "edge-label-bg", stroke: TONE_COLOR[e.tone] || TONE_COLOR.neutral,
+    }));
+    const t = svgEl("text", { class: "edge-label" });
+    lb.lines.forEach((line, i) => {
+      const ts = svgEl("tspan", { x: lb.x, y: lb.y - lb.h / 2 + L.LABEL_PAD_Y + L.LABEL_LH * (i + 0.5) });
+      ts.textContent = line;
+      t.append(ts);
+    });
+    g.append(t);
+    svg.append(g);
+  }
+
+  const wrap = el("div", "card graph-wrap");
+  wrap.append(svg);
+
+  const legend = el("div", "legend");
+  for (const tone of Object.keys(TONE_LABEL)) {
+    const item = el("span");
+    const dot = el("i");
+    dot.style.background = TONE_COLOR[tone];
+    item.append(dot, document.createTextNode(TONE_LABEL[tone]));
+    legend.append(item);
+  }
+  wrap.append(legend);
+  container.append(wrap);
+}
+
+// "임시 데이터" 안내: '대화' 탭, 실제 프로필 표시 중인 '등장인물' 탭에선 숨김
+function refreshNotice() {
+  const name = document.body.dataset.tab || "characters";
+  const real = !!(window.ZetaCharacters && window.ZetaCharacters.isReal());
+  const ai = !!(window.ZetaAnalysis && window.ZetaAnalysis.hasAnalysis());
+  // 임시 데이터 탭에서만 표시 (스토리/관계도는 실제 분석 있으면 숨김)
+  const hide = name === "chat" || (name === "characters" && real) || ((name === "story" || name === "relations") && ai);
+  const notice = document.querySelector(".notice");
+  notice.hidden = hide;
+  notice.textContent = "임시 데이터로 표시 중이에요. 대화를 불러오고 AI 분석을 켜면 실제 내용으로 바뀌어요.";
+}
+
+// ---------- 탭 전환 ----------
+function setupTabs() {
+  const tabs = Array.from(document.querySelectorAll(".tab"));
+
+  function activate(name, focus = false) {
+    for (const tab of tabs) {
+      const on = tab.dataset.tab === name;
+      tab.classList.toggle("is-active", on);
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      const panel = document.getElementById(tab.getAttribute("aria-controls"));
+      panel.hidden = !on;
+      panel.classList.toggle("is-active", on);
+      if (on && focus) tab.focus();
+    }
+    document.body.dataset.tab = name;
+    refreshNotice();
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => activate(tab.dataset.tab));
+    // 키보드: ← → 탭 이동
+    tab.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+      const dir = ev.key === "ArrowRight" ? 1 : -1;
+      const next = tabs[(i + dir + tabs.length) % tabs.length];
+      activate(next.dataset.tab, true);
+    });
+  });
+
+  return activate; // 대화 불러온 뒤 '대화' 탭 자동 이동용
+}
+
+// ---------- 4) 대화 탭: 실제 채팅 불러오기 (2단계) ----------
+// content.js의 MSG_EXTRACT와 동일 문자열 필수
+// (실행 환경이 달라 코드 공유 불가 → 문자열로 약속)
+const MSG_EXTRACT = "zeta-companion/extract-messages";
+// 폴백 content script 주입 파일 목록. manifest.json content_scripts js와 같은 순서
+// (sidepanel.js·characters.js 두 곳 사용 — 추가/삭제 시 manifest와 함께 수정)
+const CONTENT_SCRIPT_FILES = ["content/contentDom.js", "content/contentExtract.js", "content/contentProfile.js", "content/contentScroll.js", "content/content.js"];
+const ZETA_ORIGIN = "https://zeta-ai.io";
+const TYPE_LABEL = { user: "사용자", narration: "나레이션", character: "등장인물" };
+
+// 불러온 대화는 메모리(이 객체)에만 보관. 저장·외부 전송 없음
+const state = { conversation: null, error: null, loading: false };
+
+class CompanionError extends Error {
+  constructor(code, message, { hints = [], detail = null } = {}) {
+    super(message);
+    this.code = code;
+    this.hints = hints;
+    this.detail = detail;
+  }
+}
+
+// 오류 코드별 확인 안내
+const HINTS = {
+  NOT_ZETA_TAB: ["제타(zeta-ai.io) 탭을 선택한 상태에서 다시 눌러 주세요."],
+  NO_ROWS: [
+    "채팅방 화면(대화가 보이는 화면)을 연 상태인지 확인해 주세요.",
+    "페이지를 새로고침(F5)한 뒤 다시 시도해 보세요.",
+    "창 크기에 따라 화면 구성이 달라질 수 있어요. 개발자 도구로 HTML을 확인했을 때와 같은 크기인지 확인해 보세요.",
+    "그래도 안 되면 아래 '오류 정보'를 복사해서 알려 주세요. (프레임별 진단이 들어 있어요)",
+  ],
+  NO_MESSAGES: [
+    "아래 진단 정보의 '말풍선 유형을 찾지 못한 항목' 경로를 확인해 주세요.",
+    "말풍선 클래스(bg-bubble-user / bg-gray-sub1 / bg-gray-main)가 바뀌었는지 확인해 주세요.",
+  ],
+  CONTENT_SCRIPT_UNREACHABLE: [
+    "제타 탭을 새로고침(F5)한 뒤 다시 시도해 주세요.",
+    "chrome://extensions 에서 확장 프로그램을 새로고침했다면 제타 탭도 새로고침해야 해요.",
+  ],
+  NO_RESPONSE: ["제타 탭을 새로고침(F5)한 뒤 다시 시도해 주세요."],
+  EXTRACT_FAILED: ["제타 탭의 개발자 도구 콘솔에서 '[Zeta Companion]' 오류를 확인해 주세요."],
+  UNEXPECTED: ["패널을 우클릭 → '검사'로 콘솔 오류를 확인해 주세요."],
+};
+
+function isZetaUrl(url) {
+  try {
+    return new URL(url).origin === ZETA_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+async function getActiveTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+// 탭 내 모든 프레임(본문 + 채팅 iframe)에 content.js 주입 → frameId 목록
+// 중복 주입돼도 content.js가 이전 리스너 제거 후 재등록 → 중복 없음
+// host_permissions 없는 프레임(광고 등)은 결과에서 자동 제외
+async function injectIntoFrames(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      files: CONTENT_SCRIPT_FILES,
+    });
+    return results.map((r) => r.frameId);
+  } catch (err) {
+    throw new CompanionError("CONTENT_SCRIPT_UNREACHABLE", "제타 페이지와 연결하지 못했어요.", {
+      hints: HINTS.CONTENT_SCRIPT_UNREACHABLE,
+      detail: err?.message,
+    });
+  }
+}
+
+// 프레임 하나에 추출 메시지 전송. 실패해도 throw 없이 결과로 반환
+async function requestFromFrame(tabId, frameId) {
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, { type: MSG_EXTRACT }, { frameId });
+    return { frameId, response };
+  } catch (err) {
+    return { frameId, response: null, transportError: err?.message || String(err) };
+  }
+}
+
+// 여러 프레임 오류 중 대표 선택 우선순위 (정보 많은 오류 우선)
+const ERROR_PRIORITY = { NO_MESSAGES: 0, EXTRACT_FAILED: 1, NO_ROWS: 2 };
+
+async function fetchConversation() {
+  const tab = await getActiveTab();
+  if (!tab?.id || !isZetaUrl(tab.url)) {
+    throw new CompanionError("NOT_ZETA_TAB", "현재 탭이 제타가 아니에요.", { hints: HINTS.NOT_ZETA_TAB });
+  }
+
+  const frameIds = await injectIntoFrames(tab.id);
+  const answers = await Promise.all(frameIds.map((id) => requestFromFrame(tab.id, id)));
+
+  // 1) 메시지 읽은 프레임 중 메시지 최다 선택 (동점 → frameId 작은 쪽)
+  const oks = answers
+    .filter((a) => a.response?.ok)
+    .sort((a, b) => b.response.messages.length - a.response.messages.length || a.frameId - b.frameId);
+  if (oks.length) {
+    const best = oks[0];
+    best.response.meta.frameId = best.frameId;
+    best.response.meta.framesChecked = answers.length;
+    // 3단계: 프로필 수집용 탭 정보 (방 id는 탭 주소 /rooms/<id>)
+    best.response.meta.tabId = tab.id;
+    best.response.meta.tabUrl = tab.url;
+    best.response.meta.tabTitle = tab.title || "";
+    return best.response;
+  }
+
+  // 2) 전부 실패: 프레임별 결과를 진단 정보로 표시
+  const frames = answers.map((a) => ({
+    frameId: a.frameId,
+    code: a.response?.error?.code ?? "TRANSPORT_ERROR",
+    message: a.response?.error?.message ?? a.transportError,
+    detail: a.response?.error?.detail,
+  }));
+  const errors = answers
+    .filter((a) => a.response && !a.response.ok)
+    .sort((a, b) => (ERROR_PRIORITY[a.response.error.code] ?? 9) - (ERROR_PRIORITY[b.response.error.code] ?? 9));
+  if (errors.length) {
+    const { code, message } = errors[0].response.error;
+    throw new CompanionError(code, message, { hints: HINTS[code] || [], detail: { frames } });
+  }
+  throw new CompanionError("NO_RESPONSE", "페이지에서 응답이 없어요.", { hints: HINTS.NO_RESPONSE, detail: { frames } });
+}
+
+function toUiError(err) {
+  if (err instanceof CompanionError) return err;
+  return new CompanionError("UNEXPECTED", err?.message || "알 수 없는 오류가 발생했어요.", { hints: HINTS.UNEXPECTED });
+}
+
+function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function stringify(value) {
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
+// 추출 결과에서 사용자에게 알릴 점 수집
+function collectIssues(meta, messages) {
+  const issues = [];
+  if (meta.rowsLocation && meta.rowsLocation !== "document") {
+    const where = meta.rowsLocation === "shadow-root" ? "Shadow DOM" : "iframe";
+    issues.push(`채팅이 페이지 본문이 아니라 ${where} 안에서 발견됐어요.`);
+  }
+  if (meta.looseRows > 0) issues.push(`id가 message-MESSAGE-로 시작하지 않는 행 ${meta.looseRows}개는 data-index 래퍼 기준으로 읽었어요. (예: 스와이프로 넘기는 최신 답변)`);
+  if (meta.inactiveSlides > 0) issues.push(`스와이프의 다른 답변 ${meta.inactiveSlides}개는 지금 보이는 답변이 아니라서 제외했어요.`);
+  if (meta.duplicateRows > 0) issues.push(`중복된 메시지 행 ${meta.duplicateRows}개는 한 번만 담았어요.`);
+  if (meta.orderAdjusted) issues.push("DOM 순서와 data-index가 달라 data-index 기준으로 정렬했어요.");
+  if (meta.orderSource === "dom") issues.push("data-index를 확인하지 못해 DOM 순서를 그대로 사용했어요.");
+  if (meta.missingIndexes.count > 0) {
+    issues.push(`data-index 중간에 비어 있는 번호가 ${meta.missingIndexes.count}개 있어요 (예: ${meta.missingIndexes.sample.join(", ")}).`);
+  }
+  if (meta.skipped.length) {
+    const byReason = {};
+    for (const s of meta.skipped) byReason[s.reason] = (byReason[s.reason] || 0) + 1;
+    const text = Object.entries(byReason).map(([r, n]) => `${r} ${n}개`).join(", ");
+    issues.push(`읽지 못하고 건너뛴 항목 ${meta.skipped.length}개 (${text}).`);
+  }
+  if (meta.unclassified.length) {
+    issues.push(`말풍선 유형(bg-bubble-user / bg-gray-sub1 / bg-gray-main)을 찾지 못한 항목 ${meta.unclassified.length}개.`);
+  }
+  if (meta.orphanChats.count > 0) {
+    issues.push(`메시지 행(id가 message-MESSAGE-로 시작하는 요소) 밖에 .chat이 ${meta.orphanChats.count}개 더 있어요. 화면에는 보이는데 패널에 없는 메시지가 있는지 확인해 주세요. (내용 앞부분과 경로는 '자세한 진단 정보'에 있어요)`);
+  }
+  const avatarDiffers = messages.filter((m) => m.type !== "narration" && m.avatar && m.speaker && m.avatar !== m.speaker).length;
+  if (avatarDiffers) issues.push(`이름 표시와 프로필 이미지 이름이 다른 메시지 ${avatarDiffers}개 (화면에 표시된 이름 기준으로 화자를 정했어요).`);
+  const noSpeaker = messages.filter((m) => m.type !== "narration" && !m.speaker).length;
+  if (noSpeaker) issues.push(`화자 이름을 읽지 못한 메시지 ${noSpeaker}개.`);
+  return issues;
+}
+
+function renderEmptyChat() {
+  const box = el("div", "empty");
+  box.append(
+    el("p", "", "아직 불러온 대화가 없어요."),
+    el("p", "hint-text", "제타 채팅방에서 위의 '대화 불러오기'를 눌러 보세요. 현재 화면에 로딩된 메시지만 가져와요.")
+  );
+  return box;
+}
+
+function renderErrorCard(error) {
+  const card = el("article", "card error-card");
+  card.append(el("p", "error-title", error.message));
+  if (error.hints.length) {
+    const ul = el("ul", "hint-list");
+    for (const h of error.hints) ul.append(el("li", "", h));
+    card.append(ul);
+  }
+  const details = el("details");
+  details.append(el("summary", "", `오류 정보 (${error.code})`));
+  details.append(el("pre", "debug", error.detail ? stringify(error.detail) : "추가 정보 없음"));
+  const copyBtn = el("button", "btn btn-ghost", "오류 정보 복사");
+  copyBtn.type = "button";
+  copyBtn.style.marginTop = "10px";
+  copyBtn.addEventListener("click", () =>
+    copyText(copyBtn, stringify({ code: error.code, message: error.message, detail: error.detail }), "오류 정보 복사")
+  );
+  card.append(details, copyBtn);
+  return card;
+}
+
+function renderSummaryCard(messages, meta) {
+  const card = el("article", "card");
+  card.append(el("h3", "card-title", "불러온 대화"));
+
+  const stat = el("div", "stat-row");
+  stat.append(el("span", "stat-number", String(messages.length)), el("span", "stat-unit", "개의 메시지"));
+  card.append(stat);
+
+  const counts = el("div", "type-counts");
+  for (const type of ["user", "narration", "character"]) {
+    const n = messages.filter((m) => m.type === type).length;
+    counts.append(el("span", `tag tag--${type}`, `${TYPE_LABEL[type]} ${n}`));
+  }
+  card.append(counts);
+
+  // 범위 안내: 현재 화면에 로딩된 것만 포함
+  let note = "지금 제타 화면에 로딩된 메시지만 포함돼요.";
+  if (meta.fullCollect) {
+    const fc = meta.fullCollect;
+    note = fc.complete
+      ? `위로 스크롤해 처음 메시지(시작 표식)까지 확인하고, 메시지 번호 순서를 검증해 ${fc.loaded}개를 수집했어요.`
+      : `위로 스크롤하며 ${fc.loaded}개를 수집했지만 처음 메시지까지 도달했는지는 확인하지 못했어요. (${COLLECT_REASON[fc.reason] || fc.reason || "원인 불명"})`;
+  } else if (meta.indexRange) {
+    note += ` (data-index ${meta.indexRange.first}–${meta.indexRange.last})`;
+    if (meta.indexRange.first > 0) note += " 이보다 위쪽의 이전 메시지는 포함되지 않았어요.";
+  }
+  card.append(el("p", "hint-text", note));
+
+  const foot = el("div", "summary-foot");
+  foot.append(el("span", "", `${formatTime(meta.extractedAt)} 기준`));
+  const copyBtn = el("button", "btn btn-ghost", "JSON 복사");
+  copyBtn.type = "button";
+  copyBtn.addEventListener("click", () => copyJson(copyBtn));
+  foot.append(copyBtn);
+  card.append(foot);
+  return card;
+}
+
+function renderSpeakersCard(messages) {
+  const card = el("article", "card");
+  card.append(el("h3", "card-title", "화자 목록"));
+
+  // 같은 이름도 유형(사용자/등장인물) 다르면 따로 집계
+  const map = new Map();
+  for (const m of messages) {
+    if (!m.speaker) continue;
+    const key = `${m.type}:${m.speaker}`;
+    const entry = map.get(key) || { name: m.speaker, type: m.type, count: 0 };
+    entry.count++;
+    map.set(key, entry);
+  }
+
+  if (map.size === 0) {
+    card.append(el("p", "hint-text", "확인된 화자가 없어요."));
+    return card;
+  }
+  const wrap = el("div", "chips");
+  for (const s of map.values()) {
+    const chip = el("span", "speaker-chip");
+    chip.append(el("span", `tag tag--${s.type}`, TYPE_LABEL[s.type]), el("b", "", s.name), el("span", "count", `${s.count}`));
+    wrap.append(chip);
+  }
+  card.append(wrap);
+  if (messages.some((m) => m.type === "narration")) {
+    card.append(el("p", "hint-text", "나레이션은 화자 이름을 확인할 수 없어 화자 없음(null)으로 처리해요."));
+  }
+  return card;
+}
+
+function renderIssuesCard(issues, meta) {
+  const card = el("article", "card issue-card");
+  card.append(el("h3", "card-title", "추출 진단"));
+  const ul = el("ul", "issue-list");
+  for (const text of issues) ul.append(el("li", "", text));
+  card.append(ul);
+
+  const details = el("details");
+  details.append(el("summary", "", "자세한 진단 정보"));
+  const { skipped, unclassified, orphanChats, missingIndexes, indexRange, orderSource, orderAdjusted, rowCount, looseRows, inactiveSlides } = meta;
+  details.append(el("pre", "debug", stringify({ rowCount, looseRows, inactiveSlides, indexRange, orderSource, orderAdjusted, missingIndexes, skipped, unclassified, orphanChats })));
+  card.append(details);
+  return card;
+}
+
+function renderMessage(m) {
+  const wrap = el("article", `msg msg--${m.type}`);
+  const head = el("header", "msg-head");
+  head.append(el("span", `tag tag--${m.type}`, TYPE_LABEL[m.type]));
+  if (m.speaker) head.append(el("strong", "msg-speaker", m.speaker));
+  // 표시 이름 ≠ 프로필 이미지 이름이면 참고용 병기
+  if (m.type !== "narration" && m.avatar && m.speaker && m.avatar !== m.speaker) {
+    head.append(el("span", "msg-avatar", `아바타: ${m.avatar}`));
+  }
+  head.append(el("span", "msg-order", `#${m.order}`));
+  // textContent만 사용 → 메시지 속 HTML 태그는 글자 그대로 표시
+  wrap.append(head, el("div", "msg-body", m.content));
+  return wrap;
+}
+
+function renderChat() {
+  const container = document.getElementById("panel-chat");
+  container.replaceChildren();
+
+  if (state.error) {
+    container.append(renderErrorCard(state.error));
+    return;
+  }
+  if (!state.conversation) {
+    container.append(renderEmptyChat());
+    return;
+  }
+
+  const { messages, meta } = state.conversation;
+  container.append(renderSummaryCard(messages, meta), renderSpeakersCard(messages));
+  const issues = collectIssues(meta, messages);
+  if (issues.length) container.append(renderIssuesCard(issues, meta));
+
+  const list = el("div", "msg-list");
+  for (const m of messages) list.append(renderMessage(m));
+  container.append(list);
+}
+
+// 클립보드 복사 (버튼 클릭 시에만, 외부 전송 없음)
+async function copyText(button, text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "복사됨";
+  } catch (err) {
+    console.error("[Zeta Companion] 복사 실패:", err);
+    button.textContent = "복사 실패";
+  }
+  setTimeout(() => { button.textContent = label; }, 1500);
+}
+
+// 요청 형태(speaker, type, content, order)만 복사
+async function copyJson(button) {
+  if (!state.conversation) return;
+  const data = state.conversation.messages.map(({ speaker, type, content, order }) => ({ speaker, type, content, order }));
+  await copyText(button, JSON.stringify(data, null, 2), "JSON 복사");
+}
+
+function setStatus(text, kind = "") {
+  const status = document.getElementById("load-status");
+  status.textContent = text;
+  status.className = `source-status${kind ? ` is-${kind}` : ""}`;
+}
+
+// ---------- 5단계: 전체 대화 수집 (content.js 스크롤 수집, 여기선 시작/진행/취소) ----------
+const MSG_COLLECT = {
+  start: "zeta-companion/collect-start",
+  status: "zeta-companion/collect-status",
+  cancel: "zeta-companion/collect-cancel",
+};
+const COLLECT_REASON = {
+  TOP_NOT_REACHED: "맨 위까지 올라가지 못했어요",
+  STEP_LIMIT: "스크롤 횟수 한도에 도달했어요",
+  SCROLL_NOT_MOVING: "채팅 목록이 스크롤되지 않아요 (움직이려 해도 화면이 그대로예요)",
+  SCROLL_DIRECTION: "스크롤 방향을 확인하지 못했어요 (과거 방향으로 움직이지 않았어요)",
+  TIME_LIMIT: "수집 시간 한도에 도달했어요",
+  START_MARKER_NOT_FOUND: "대화의 시작 표식(first-guide)을 찾지 못해 처음까지 불러왔는지 확인할 수 없어요",
+  UNSTABLE_LOADING: "검증하는 동안에도 새 메시지가 계속 불려와서 전체 목록을 확정하지 못했어요",
+  INDEX_GAP: "메시지 번호(data-index)에 빠진 곳이 있어 모든 메시지를 읽었는지 확인할 수 없어요",
+  DUPLICATE_INDEX: "같은 번호(data-index)에 서로 다른 메시지 행이 있어 순서를 확정할 수 없어요",
+  DUPLICATE_ROW_KEY: "같은 메시지 행이 서로 다른 번호로 나타나 순서를 확정할 수 없어요",
+  ORDER_MISMATCH: "번호 순서와 수집 순서가 서로 달라 순서를 확정할 수 없어요",
+  INVALID_INDEX: "메시지 번호(data-index)가 없거나 올바르지 않아 순서를 확정할 수 없어요",
+  ROW_ID_MISMATCH: "메시지 행의 data-key와 내부 id가 달라 식별을 확정할 수 없어요",
+  ORDER_UNCERTAIN: "일부 메시지의 순서를 확정하지 못했어요",
+  CANCELLED: "사용자가 중단했어요",
+  COLLECT_FAILED: "수집 중 오류가 났어요",
+};
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+state.cancelCollect = false;
+state.forceFull = false;
+
+// 수집 단계 문구 (content.js progress.phase: bottom → scan → verify → restore → done)
+function collectProgressText(p) {
+  if (p.phase === "bottom") return "최신 대화 확인 중…";
+  if (p.phase === "verify") return `전체 대화 순서 검증 중… (${p.verified ?? 0}개 행 확인)`;
+  if (p.phase === "restore") return "원래 화면 위치 복원 중…";
+  if (p.phase === "done") return "전체 수집 마무리 중…";
+  const range = p.range ? ` · data-index ${p.range.first}–${p.range.last}` : "";
+  const head = p.atTop ? "맨 위에서 더 불러올 대화가 있는지 확인 중" : p.waiting ? "과거 대화 불러오는 중" : "메시지 수집 중";
+  return `${head}… (누적 ${p.loaded}개${range})`;
+}
+
+async function fullCollectConversation(base, onProgress) {
+  const { tabId, frameId } = base.meta;
+  const send = (type) => chrome.tabs.sendMessage(tabId, { type }, { frameId });
+  const start = await send(MSG_COLLECT.start);
+  if (!start?.ok) throw new Error(start?.error?.message || "전체 수집을 시작하지 못했어요.");
+  let cancelSent = false;
+  for (;;) {
+    await sleepMs(350);
+    if (state.cancelCollect && !cancelSent) { cancelSent = true; await send(MSG_COLLECT.cancel).catch(() => {}); }
+    const st = await send(MSG_COLLECT.status);
+    if (!st?.ok) throw new Error(st?.error?.message || "수집 상태를 확인하지 못했어요.");
+    onProgress(st.progress);
+    if (st.state === "running") continue;
+    if (st.state === "error") throw new Error(st.error?.message || "수집 중 오류가 났어요.");
+    const r = st.result;
+    r.meta = { ...r.meta, frameId, tabId, tabUrl: base.meta.tabUrl, tabTitle: base.meta.tabTitle, framesChecked: base.meta.framesChecked, indexRange: base.meta.indexRange };
+    return r;
+  }
+}
+
+function setupChatLoader(activateTab) {
+  const button = document.getElementById("load-chat");
+  const cancelBtn = document.getElementById("collect-cancel");
+  cancelBtn.addEventListener("click", () => { state.cancelCollect = true; cancelBtn.disabled = true; setStatus("수집을 중단하는 중…"); });
+  button.addEventListener("click", async () => {
+    if (state.loading || window.ZetaCharacters?.isBusy()) return;
+    state.loading = true;
+    button.disabled = true;
+    setStatus("불러오는 중…");
+    try {
+      let data = await fetchConversation();
+      // 5단계: 처음/"전체 다시 확인"이면 위로 스크롤해 처음까지 수집, 이후엔 현재 화면의 새 메시지만
+      if (window.ZetaAnalysis && (await window.ZetaAnalysis.needsFullScan(data, state.forceFull))) {
+        state.cancelCollect = false;
+        cancelBtn.hidden = false;
+        setStatus("최신 대화 확인 중… (전체 대화 수집을 시작해요. 위로 스크롤하며 과거 대화를 불러와요.)");
+        try {
+          data = await fullCollectConversation(data, (p) => setStatus(collectProgressText(p)));
+        } catch (err) {
+          console.error("[Zeta Companion] 전체 수집 실패:", err?.message);
+          data.meta.fullCollect = { complete: false, reason: "COLLECT_FAILED", loaded: data.messages.length, message: err?.message };
+        } finally {
+          cancelBtn.hidden = true;
+          state.forceFull = false;
+        }
+      }
+      state.conversation = data;
+      state.error = null;
+      const fc = data.meta.fullCollect;
+      setStatus(
+        fc ? (fc.complete ? `전체 대화 수집 완료: 메시지 ${data.messages.length}개 (처음까지 확인, 순서 검증 통과)` : `메시지 ${data.messages.length}개를 수집했어요. 전체 대화 수집 여부를 확인할 수 없어요 (${COLLECT_REASON[fc.reason] || fc.reason || "원인 불명"}).`)
+           : `메시지 ${data.messages.length}개를 불러왔어요.`,
+        fc && !fc.complete ? "error" : "ok",
+      );
+    } catch (err) {
+      console.error("[Zeta Companion]", err);
+      state.conversation = null; // 다른 방 오래된 데이터 오해 방지
+      state.error = toUiError(err);
+      setStatus(state.error.message, "error");
+    } finally {
+      state.loading = false;
+      button.disabled = false;
+      cancelBtn.disabled = false; cancelBtn.hidden = true;
+      renderChat();
+      activateTab("chat");
+      // 3단계: 대화 로드 후 프로필 자동 수집 (백그라운드, 대기 안 함)
+      // 4단계: 수집 끝난 뒤(팝업 충돌 방지) AI 분석. 동의·키 없으면 API 호출 없이 안내만 갱신
+      if (state.conversation) {
+        const conv = state.conversation;
+        const collecting = window.ZetaCharacters ? Promise.resolve(window.ZetaCharacters.collect(conv)).catch(() => {}) : Promise.resolve();
+        collecting.then(() => (window.ZetaAnalysis ? window.ZetaAnalysis.onConversationLoaded(conv) : null));
+      }
+    }
+  });
+}
+
+// ---------- 시작 ----------
+document.addEventListener("DOMContentLoaded", () => {
+  renderCharacters(document.getElementById("panel-characters"), MOCK_DATA.characters);
+  renderStory(document.getElementById("panel-story"), MOCK_DATA.story);
+  renderRelations(document.getElementById("panel-relations"), MOCK_DATA.relations);
+  const activate = setupTabs();
+  renderChat();
+  setupChatLoader(activate);
+});

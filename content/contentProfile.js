@@ -1,0 +1,300 @@
+// contentProfile.js — 등장인물 프로필 수집의 화면 조작: 프로필 버튼 찾기(화면 전체/특정 메시지 행) → 클릭 → 팝업 읽기 → 닫기
+// 흐름(사이드 패널 characters.js가 지휘): state → open → read → close. 과거 행 이동은 contentScroll.js
+
+(() => {
+  "use strict";
+
+  // 파일 간 공유 네임스페이스 (같은 프레임 격리 환경, 로드 순서 = 의존 순서)
+  const Z = (globalThis.ZetaContent = globalThis.ZetaContent || {});
+  const { SELECTORS, blockOf, collectRoots, extractParagraphs, fail, isHiddenSlide, isVisible, queryAll, readSpeaker } = Z;
+
+  // =====================================================================
+  // 3단계: 캐릭터 프로필(기본 설정) 수집
+  // 흐름(사이드 패널 지휘): state(열린 패널 확인) → open(아바타 클릭) → read(이름·설명, 더보기 펼침) → close
+  // ⚠ 실제 제타 미확인 가정은 UNVERIFIED 표시
+  //   - 프로필 팝업이 열리는 프레임(본문/채팅 iframe) → 모든 프레임에서 탐색 (가정 안 함)
+  //   - 닫는 법 → 라벨 있는 닫기 버튼 → Escape 순 시도, 닫힘 미확인 시 즉시 중단
+  // =====================================================================
+  const MSG_PROFILE = {
+    state: "zeta-companion/profile-state",
+    open: "zeta-companion/profile-open",
+    read: "zeta-companion/profile-read",
+    close: "zeta-companion/profile-close",
+    cancel: "zeta-companion/profile-cancel",
+    goto: "zeta-companion/profile-goto",
+    scrollSave: "zeta-companion/profile-scroll-save",
+    scrollRestore: "zeta-companion/profile-scroll-restore",
+  };
+
+  const norm = (s) => String(s ?? "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+
+  const cancelled = new Set(); // 사이드 패널이 취소한 요청 id
+
+  // 조건 참이 될 때까지 대기: MutationObserver(즉시 확인, 30ms 묶음) + 250ms 보조 확인 + 시간 제한
+  // 고정 sleep 아님 → 충족 즉시 종료, 시간 초과/취소 시 null
+  function waitFor(check, timeoutMs, token) {
+    return new Promise((resolve) => {
+      let done = false, pending = false, timer = null, poll = null;
+      const observers = [];
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        observers.forEach((o) => o.disconnect());
+        clearTimeout(timer);
+        clearInterval(poll);
+        resolve(v);
+      };
+      const run = () => {
+        pending = false;
+        if (done) return;
+        if (token && cancelled.has(token)) return finish(null);
+        let v = null;
+        try { v = check(); } catch { v = null; }
+        if (v) finish(v);
+      };
+      const schedule = () => { if (!pending) { pending = true; setTimeout(run, 30); } };
+      for (const r of collectRoots()) {
+        try {
+          const o = new MutationObserver(schedule);
+          o.observe(r, { subtree: true, childList: true, attributes: true, characterData: true });
+          observers.push(o);
+        } catch { /* 관찰할 수 없는 뿌리는 보조 확인에 맡김 */ }
+      }
+      poll = setInterval(run, 250);
+      timer = setTimeout(() => finish(null), timeoutMs);
+      run();
+    });
+  }
+
+  // ---------- 프로필 패널 찾기 (클래스 이름에 기대지 않고 구조로) ----------
+  // 구조: 이름 h3 + 같은 패널 안에서 <p>를 직접 자식으로 가진 div(설명)
+  // (확인된 제타 팝업: h3.title16 + div.body1…line-clamp-3 > p…)
+  function findPanels(roots = collectRoots()) {
+    const panels = [];
+    for (const h3 of queryAll(roots, "h3")) {
+      if (h3.closest(SELECTORS.body) || h3.closest(SELECTORS.row) || !isVisible(h3)) continue;
+      const title = h3.textContent.trim();
+      if (!title) continue;
+      let scope = h3;
+      let matched = false;
+      for (let i = 0; i < 6 && scope.parentElement; i++) {
+        scope = scope.parentElement;
+        // 채팅 목록까지 올라갔거나 다른 제목이 섞이면 모호 → 중단
+        if (scope.querySelector(SELECTORS.body) || scope.querySelectorAll("h3").length > 1) break;
+        const cands = [...scope.querySelectorAll("div")].filter(
+          (d) => !d.contains(h3) && d.textContent.trim() && [...d.children].some((c) => c.tagName === "P")
+        );
+        if (!cands.length) continue;
+        const desc = cands.find((d) => /\bbody1\b|whitespace-pre-wrap/.test(d.className)) || cands[0];
+        panels.push({ title, h3, scope, desc });
+        matched = true;
+        break;
+      }
+      // 제목은 있고 설명 영역 없음: dialog 안일 때만 '열렸지만 내용 빈 프로필'로 인식
+      // (안 보면 팝업이 열려 있는데 '안 열림' 오판 + 닫지도 못함)
+      if (!matched) {
+        const dlg = h3.closest('[role="dialog"],[aria-modal="true"]');
+        if (dlg && !dlg.querySelector(SELECTORS.body)) panels.push({ title, h3, scope: dlg, desc: null, loose: true });
+      }
+    }
+    return panels;
+  }
+
+  // 팝업 제목 == 등장인물 이름? linked=true(그 인물 말풍선 옆 버튼으로 연 경우)면
+  // '에드먼드' ↔ '에드먼드 휘트모어'처럼 한쪽이 다른 쪽의 앞 단어들이면 동일 인물 (정확히 같은 이름 우선)
+  function titleMatches(title, name, linked) {
+    const a = norm(title), b = norm(name);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (!linked) return false;
+    return a.startsWith(b + " ") || b.startsWith(a + " ");
+  }
+
+  const findPanelByTitle = (title, linked = false) => {
+    const all = findPanels();
+    return all.find((p) => norm(p.title) === norm(title)) || (linked ? all.find((p) => titleMatches(p.title, title, true)) : null) || null;
+  };
+
+  // '더보기/접기' 토글: 설명 근처(몇 단계 위까지) button[aria-expanded]
+  function findToggle(panel) {
+    if (!panel.desc) return null;
+    let scope = panel.desc;
+    for (let i = 0; i < 5 && scope; i++) {
+      scope = scope.parentElement;
+      if (!scope || scope.querySelector(SELECTORS.body) || scope.querySelectorAll("h3").length > 1) break;
+      const btn = [...scope.querySelectorAll("button[aria-expanded]")].find((b) => /더보기|접기|more|less/i.test(b.textContent));
+      if (btn) return btn;
+    }
+    return null;
+  }
+
+  const readDescription = (panel) => extractParagraphs(panel.desc).join("\n\n");
+
+  // 닫기 버튼: dialog(또는 패널 범위) 안의 '라벨 분명한' 버튼만. 아이콘만 있는 버튼은 추측 안 함
+  function findCloseButton(panel) {
+    const scope = panel.h3.closest('[role="dialog"],[aria-modal="true"]') || panel.scope;
+    const toggle = findToggle(panel);
+    return [...scope.querySelectorAll('button, [role="button"]')].find((b) => {
+      if (b === toggle || !isVisible(b)) return false;
+      const label = (b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent || "").trim();
+      return /^(close|닫기|닫음|dismiss)$/i.test(label) || /닫기|close/i.test(b.getAttribute("aria-label") || "");
+    }) || null;
+  }
+
+  function sendEscape(panel) {
+    const doc = panel.h3.ownerDocument;
+    const win = doc.defaultView;
+    const init = { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true };
+    const target = doc.activeElement || doc.body;
+    for (const type of ["keydown", "keyup"]) {
+      target.dispatchEvent(new win.KeyboardEvent(type, init));
+      if (target !== doc) doc.dispatchEvent(new win.KeyboardEvent(type, init));
+    }
+  }
+
+  // 채팅 아바타 버튼: alt == 이름 + 현재 보이는 것(숨은 슬라이드 제외)
+  function findAvatarButton(name, imageKey) {
+    const imgs = queryAll(collectRoots(), SELECTORS.avatar).filter((img) => {
+      if (norm(img.getAttribute("alt")) !== norm(name) || isHiddenSlide(img)) return false;
+      const btn = img.closest("button");
+      return btn && isVisible(btn);
+    });
+    if (!imgs.length) return null;
+    const keyOf = (img) => { try { const u = new URL(img.src); return u.origin + u.pathname; } catch { return null; } };
+    const best = (imageKey && imgs.find((i) => keyOf(i) === imageKey)) || imgs[0];
+    return best.closest("button");
+  }
+
+  function handleState() {
+    return { ok: true, isTop: window === window.top, panels: findPanels().map((p) => ({ title: p.title })) };
+  }
+
+  // ---------- 특정 메시지 행 안에서 프로필 버튼 찾기 ----------
+  // 화면 전체 alt만 보지 않고 '그 인물 말풍선이 있는 행' ↔ '그 말풍선 블록의 프로필 버튼'을 연결
+  // 행은 data-key로 찾음 (확인: 안쪽 id와 같음)
+  function findRowWrapper(rowKey) {
+    if (!rowKey) return null;
+    const roots = collectRoots();
+    for (const el of queryAll(roots, "[data-key]")) if (el.getAttribute("data-key") === rowKey) return el;
+    for (const el of queryAll(roots, SELECTORS.row)) if (el.id === rowKey) return el.closest("[data-index]") || el;
+    return null;
+  }
+
+  // 반환: { btn, speakerFound } — speakerFound: 이 행에 그 이름의 말풍선 존재 여부
+  function findAvatarInRow(wrapper, name, imageKey) {
+    const row = wrapper.querySelector(SELECTORS.row) || wrapper;
+    const chats = [...wrapper.querySelectorAll(SELECTORS.body)].filter((c) => !c.parentElement?.closest(SELECTORS.body) && !isHiddenSlide(c));
+    const imgs = [];
+    let speakerFound = false;
+    for (const chat of chats) {
+      let who = null;
+      try { who = readSpeaker(chat, row); } catch { who = null; }
+      if (!who || norm(who.name) !== norm(name)) continue;
+      speakerFound = true;
+      const img = blockOf(chat, row).querySelector(SELECTORS.avatar); // 이 말풍선 블록의 프로필 버튼
+      if (img && isVisible(img.closest("button"))) imgs.push(img);
+    }
+    if (!imgs.length) { // 보조: 같은 행 안 alt == 이름인 버튼 (행 밖 제외)
+      for (const img of wrapper.querySelectorAll(SELECTORS.avatar)) {
+        if (norm(img.getAttribute("alt")) === norm(name) && !isHiddenSlide(img) && isVisible(img.closest("button"))) imgs.push(img);
+      }
+    }
+    const keyOf = (img) => { try { const u = new URL(img.src); return u.origin + u.pathname; } catch { return null; } };
+    const best = (imageKey && imgs.find((i) => keyOf(i) === imageKey)) || imgs[0] || null;
+    return { btn: best ? best.closest("button") : null, speakerFound };
+  }
+
+  function handleOpen({ name, imageKey, rowKey }) {
+    const open = findPanels();
+    if (open.length) {
+      return fail("PANEL_ALREADY_OPEN", "이미 열려 있는 프로필 창이 있어요.", { titles: open.map((p) => p.title) });
+    }
+    if (rowKey) { // 지정 행 안에서만
+      const wrapper = findRowWrapper(rowKey);
+      if (!wrapper) return fail("ROW_NOT_RENDERED", "그 메시지 행이 지금 화면(DOM)에 없어요.", { rowKey });
+      const { btn, speakerFound } = findAvatarInRow(wrapper, name, imageKey);
+      if (!btn) return fail("AVATAR_NOT_IN_ROW", `이 메시지 행에서 '${name}'의 프로필 버튼을 찾지 못했어요.`, { rowKey, speakerFound });
+      btn.click();
+      return { ok: true, scope: "row" };
+    }
+    const btn = findAvatarButton(name, imageKey);
+    if (!btn) return fail("AVATAR_NOT_FOUND", `'${name}'의 프로필 버튼을 이 프레임에서 찾지 못했어요.`);
+    btn.click();
+    return { ok: true, scope: "screen" };
+  }
+
+  async function handleRead({ name, requestId, timeoutMs = 4000, linked = false }) {
+    let exact = await waitFor(() => findPanelByTitle(name, linked), timeoutMs, requestId);
+    if (!exact) {
+      if (cancelled.has(requestId)) return { ok: true, status: "cancelled" };
+      const others = findPanels();
+      return others.length ? { ok: true, status: "mismatch", titles: others.map((p) => p.title) } : { ok: true, status: "none" };
+    }
+    if (exact.loose) {
+      // 제목만 있고 설명 없음: 설명이 늦게 그려지는 중일 수 있어 잠깐 대기 후에도 없으면 '내용 빈 프로필'
+      const strict = await waitFor(() => { const p = findPanelByTitle(name, linked); return p && !p.loose ? p : null; }, Math.min(timeoutMs, 1500), requestId);
+      if (!strict) return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
+      exact = strict;
+    }
+
+    const before = readDescription(exact);
+    const toggle = findToggle(exact);
+    let expanded = false;
+    let hadToggle = !!toggle;
+    let panel = exact;
+
+    if (toggle && toggle.getAttribute("aria-expanded") !== "true") {
+      const beforeLen = before.length;
+      toggle.click();
+      // 펼침 확인: aria-expanded="true" / line-clamp 제거 / 글자 수 증가 중 하나
+      const after = await waitFor(() => {
+        const p = findPanelByTitle(name, linked);
+        if (!p) return null;
+        const t = findToggle(p);
+        const ok =
+          t?.getAttribute("aria-expanded") === "true" ||
+          !/\bline-clamp-\d+\b/.test(p.desc.className) ||
+          readDescription(p).length > beforeLen;
+        return ok ? p : null;
+      }, Math.min(timeoutMs, 3000), requestId);
+      if (!after) {
+        return fail("EXPAND_FAILED", "더보기를 눌렀지만 펼쳐졌는지 확인하지 못했어요.", { title: exact.title });
+      }
+      panel = after;
+      expanded = true;
+    } else if (toggle) {
+      expanded = true; // 이미 펼쳐짐
+    }
+
+    const finalText = readDescription(panel);
+    const description = finalText.length >= before.length ? finalText : before; // 더 긴 쪽(안 잘린 쪽)
+    if (!description) return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
+    return { ok: true, status: "found", title: panel.title, matchedBy: norm(panel.title) === norm(name) ? "exact" : "prefix", description, hadToggle, expanded, isTop: window === window.top };
+  }
+
+  async function handleClose({ title, timeoutMs = 1500 }) {
+    const find = () => findPanelByTitle(title);
+    const gone = () => (find() ? null : true);
+    const panel = find();
+    if (!panel) return { ok: true, status: "already-closed" };
+
+    const btn = findCloseButton(panel);
+    if (btn) {
+      btn.click();
+      if (await waitFor(gone, timeoutMs)) return { ok: true, status: "closed", method: "button" };
+    }
+    const again = find();
+    if (!again) return { ok: true, status: "closed", method: "button" };
+    sendEscape(again);
+    if (await waitFor(gone, timeoutMs)) return { ok: true, status: "closed", method: "escape" };
+    return fail("CLOSE_FAILED", "프로필 창이 닫혔는지 확인하지 못했어요.", { title, triedButton: !!btn });
+  }
+
+  function handleCancel({ requestId }) {
+    cancelled.add(requestId);
+    if (cancelled.size > 200) cancelled.delete(cancelled.values().next().value);
+    return { ok: true };
+  }
+
+  Object.assign(Z, { MSG_PROFILE, findRowWrapper, handleCancel, handleClose, handleOpen, handleRead, handleState });
+})();
