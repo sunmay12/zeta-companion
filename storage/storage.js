@@ -2,19 +2,19 @@
 // 브라우저는 전역 `ZetaStore`, Node 테스트는 require()
 //
 // 저장 구조 (채팅방마다 키 하나):
-//   "zc:room:<roomId>" -> {
+//   "zc:room:<roomId>" → {
 //     schemaVersion, roomId, updatedAt,
 //     characters: { "<characterId>": 캐릭터 레코드 }, order: ["<characterId>", …]
 //   }
 // 캐릭터 레코드:
 //   { id, name, profileImage, imageKey,
-//     profileStatus: "available" | "unavailable" | "unknown",   <- 프로필 제공 여부 (조연=unavailable)
-//     originalProfile: { description, source: "zeta", extractedAt } | null,   <- 제타 원문, AI 수정 금지
-//     conversationAnalysis: { traits, observedActions, currentState, evidence }, <- AI가 채울 영역
+//     profileStatus: "available" | "unavailable" | "unknown",   ← 프로필 제공 여부 (조연=unavailable)
+//     originalProfile: { description, source: "zeta", extractedAt } | null,   ← 제타 원문, AI 수정 금지
+//     conversationAnalysis: { traits, observedActions, currentState, evidence }, ← AI가 채울 영역
 //     collection: { state: PENDING|SUCCESS|NOT_AVAILABLE|NOT_FOUND|ACCESS_FAILED|EXTRACTION_FAILED, status(옛 호환: pending|ok|failed|not_available), lastAttemptAt, error, attempts, triedRows },
 //     messageCount (이번 불러온 대화 기준, 매번 재계산·비누적), lastSeenAt }
 //
-// 캐릭터 id: 제타 DOM에 id 속성 없음(확인됨) -> 방 내 유일한 정규화 이름을 id로 사용
+// 캐릭터 id: 제타 DOM에 id 속성 없음(확인됨) → 방 내 유일한 정규화 이름을 id로 사용
 //   id = "char:" + 이름(NFC, 공백 정리, 소문자)
 //   이미지 주소(쿼리 제외 = imageKey)는 id 아닌 변경 감지 신호로만 사용
 //   (쿼리 ?w=64&q=75 등이 달라질 수 있음. 동명이인 구분은 방 단위 저장으로 충분)
@@ -59,7 +59,7 @@
     return m ? m[1].toLowerCase() : null;
   }
 
-  // ---------- 대화 -> 등장인물 후보 ----------
+  // ---------- 대화 → 등장인물 후보 ----------
   // character 메시지의 화자 이름 기준으로 모든 등장인물 후보 생성 (프로필 없는 조연 포함)
   // profileStatus는 프로필 이미지로 판별:
   //   unavailable : 이미지 없음/제타 기본 이미지(default-profile…) → 조연, 수집 시도 안 함
@@ -144,7 +144,51 @@
   function mergeUserProfile(existing, derived, now) {
     if (!derived) return existing || null;
     if (existing && existing.image === derived.image && existing.name === derived.name) return existing;
-    return { name: derived.name, nameKey: normalizeName(derived.name), image: derived.image, imageKey: derived.imageKey, updatedAt: now };
+    // 이미지·이름만 갱신, 수집한 기본 설정(originalProfile)·수집 상태(collection)는 보존
+    return { ...(existing || {}), name: derived.name, nameKey: normalizeName(derived.name), image: derived.image, imageKey: derived.imageKey, updatedAt: now };
+  }
+
+  // ---------- 주인공 기본 프로필(제타 '추천 대화 프로필') ----------
+  // room.userProfile에 추가 필드: originalProfile { description, title, image, source, extractedAt }, collection (캐릭터와 같은 6상태)
+  // 분석 결과와 분리 · 수집 실패/미선택이어도 기존 originalProfile·image 안 지움
+  function applyUserProfile(existing, { name, title, description, image }, now) {
+    const prev = existing?.collection || {};
+    const nm = existing?.name || name;
+    const imgKey = image ? imageKeyOf(image) : null;
+    return {
+      ...(existing || {}),
+      name: nm,
+      nameKey: normalizeName(nm),
+      image: existing?.image ?? image ?? null,
+      imageKey: existing?.imageKey ?? imgKey ?? null,
+      updatedAt: existing?.updatedAt ?? now,
+      originalProfile: { description, source: "zeta", extractedAt: now, ...(title ? { title } : {}), ...(image ? { image } : {}) },
+      collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts: (prev.attempts || 0) + 1, triedRows: [] }),
+    };
+  }
+
+  // 실패: 기존 originalProfile 있으면 성공 상태 유지 + refreshError만 기록 (캐릭터 applyFailure와 동일 규칙)
+  // opts.state: 직접 지정(NOT_AVAILABLE = 화면은 열렸는데 선택된 추천 프로필 없음)
+  function applyUserFailure(existing, name, error, now, opts = {}) {
+    const prev = existing?.collection || {};
+    const state = opts.state || stateForErrorCode(error?.code);
+    const tried = [...(prev.triedRows || []), ...(opts.triedRows || [])].filter((k, i, a) => k && a.indexOf(k) === i).slice(-TRIED_ROWS_MAX);
+    const err = { code: error?.code || "UNKNOWN", message: error?.message || "수집 실패" };
+    const attempts = (prev.attempts || 0) + (opts.attempts || 1);
+    const base = existing || { name, nameKey: normalizeName(name), image: null, imageKey: null, updatedAt: now };
+    if (base.originalProfile) {
+      return { ...base, collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts, triedRows: tried, error: err, refreshError: err }) };
+    }
+    return { ...base, collection: makeCollection(state, { lastAttemptAt: now, error: opts.state === STATES.NOT_AVAILABLE ? null : err, attempts, triedRows: tried }) };
+  }
+
+  // 수집 필요? force / 처음 / 실패(재시도 가능) / 갱신 실패 기록. NOT_AVAILABLE(미선택 확인)·성공은 자동 재시도 안 함
+  function needsUserCollection(up, force) {
+    if (force) return true;
+    const st = up?.collection?.state;
+    if (!up || !st) return true;
+    if (up.originalProfile) return !!up.collection?.refreshError;
+    return st !== STATES.NOT_AVAILABLE;
   }
 
   // ---------- 프로필 수집 상태 (6가지) ----------
@@ -342,7 +386,7 @@
   const api = {
     SCHEMA_VERSION, KEY_PREFIX, StorageError, STATES, RETRYABLE, TRIED_ROWS_MAX, stateForErrorCode, makeCollection,
     normalizeName, characterIdFor, imageKeyOf, roomIdFromUrl,
-    isDefaultImage, deriveCandidates, deriveUserProfile, mergeUserProfile, emptyAnalysis, newRecord, touchCharacter, applyProfile, applyFailure, needsCollection, migrateRecord,
+    isDefaultImage, deriveCandidates, deriveUserProfile, mergeUserProfile, applyUserProfile, applyUserFailure, needsUserCollection, emptyAnalysis, newRecord, touchCharacter, applyProfile, applyFailure, needsCollection, migrateRecord,
     emptyRoom, roomKey, loadRoom, updateRoom,
   };
 

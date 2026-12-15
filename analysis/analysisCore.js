@@ -1,9 +1,9 @@
-// analysisCore.js — AI 분석 순수 로직 ①공용 도우미 ②대화 병합·메시지 분석 상태 (네트워크/저장소/화면 무관 → Node 테스트 가능)
+// analysisCore.js — AI 분석 순수 로직 ①공용 도우미 ②대화 병합·메시지 분석 상태 (네트워크·저장소·화면 무관 → Node 테스트 가능)
 // 공개 API: window.AnalysisCore / require("./analysisCore.js"), 아래 3개 파일이 같은 객체에 합쳐짐
 // 로드 순서: 브라우저는 이 파일 먼저(sidepanel.html), Node는 이 파일 require 시 나머지 2개 자동 연결
 // 구조: Core=도우미+mergeConversation / Prompt=chunkMessages+buildPrompt / Result=validateResponse+mergeAnalysis
-// 원칙: AI는 새 메시지의 "변경분"만 반환, 이전 결과는 우리가 보존+병합
-//      근거(메시지 ID) 확인 안 된 항목은 버림 / 대화 속 글은 명령이 아닌 분석 데이터(프롬프트에 명시)
+// 원칙: AI는 새 메시지의 "변경분"만 반환, 이전 결과는 우리가 보존·병합
+//       근거(메시지 ID) 확인 안 된 항목은 버림 / 대화 속 글은 명령이 아닌 분석 데이터(프롬프트에 명시)
 
 (function (root) {
   "use strict";

@@ -6,7 +6,7 @@
   "use strict";
 
   const Core = window.AnalysisCore;
-  const view = { roomId: null, status: null, conv: null, analysis: null, error: null, userProfile: null, storyReal: false, relReal: false, settings: null };
+  const view = { roomId: null, status: null, conv: null, analysis: null, error: null, userProfile: null, charImages: new Map(), storyReal: false, relReal: false, settings: null };
   let service = null;
 
   const $ = (id) => document.getElementById(id);
@@ -58,10 +58,12 @@
             window.AiStore.loadConversation(roomId), window.AiStore.loadAnalysis(roomId), service.status(roomId),
           ]);
           view.userProfile = await loadUserProfile(roomId);
+          view.charImages = await loadCharImages(roomId);
         } else {
           view.conv = view.analysis = null;
           view.status = null;
           view.userProfile = null;
+          view.charImages = new Map();
         }
         renderAll();
       } while (again);
@@ -269,6 +271,15 @@
   async function loadUserProfile(roomId) {
     try { return (await ZetaStore.loadRoom(roomId)).userProfile || null; } catch { return null; }
   }
+  // 일반 인물 이미지: 캐릭터 탭이 쓰는 rec.profileImage 재사용 (새 수집·저장 없음). nameKey → 주소
+  async function loadCharImages(roomId) {
+    const map = new Map();
+    try {
+      const room = await ZetaStore.loadRoom(roomId);
+      for (const rec of Object.values(room.characters || {})) if (rec?.profileImage) map.set(nameKey(rec.name), rec.profileImage);
+    } catch { /* 이미지 없이 진행 */ }
+    return map;
+  }
   async function saveUserProfile(roomId, messages) {
     const derived = ZetaStore.deriveUserProfile(messages);
     if (!derived) return; // 유효 이미지 없으면 기존 값 유지
@@ -324,6 +335,7 @@
     if (!roomId) { view.error = "채팅방 주소(/rooms/…)를 확인하지 못해서 분석할 수 없어요."; renderStatus(); return; }
     view.error = null;
     try { await saveUserProfile(roomId, conversation.messages); } catch { /* 이미지 저장 실패 무시 */ }
+    try { await window.ZetaCharacters?.refresh?.(); } catch { /* 등장인물 탭 새로고침 실패 무시 */ } // 주인공 카드가 저장된 이미지를 바로 반영
     const messages = (conversation.messages || []).map((m) => ({ id: m.id, type: m.type, speaker: m.speaker, content: m.content }));
     try {
       await service.onConversationLoaded(roomId, { title: conversation.meta?.tabTitle || "", messages, collection: conversation.meta?.fullCollect });
@@ -446,7 +458,7 @@
     for (const r of rels) for (const n of [r.from, r.to]) if (!names.some((x) => nameKey(x) === nameKey(n))) names.push(n);
     // 위치·라벨 줄바꿈은 renderRelations(graphLayout.js)가 계산. 이름·관계명은 줄이지 않고 전체 전달
     const nodes = names.map((n) => {
-      const image = userImageFor(n, true); // 주인공 노드만 이미지 (없으면 이름만)
+      const image = userImageFor(n, true) || view.charImages.get(nameKey(n)); // 주인공 → 일반 인물 순 (없으면 이름만)
       return image ? { id: nameKey(n), label: n, image } : { id: nameKey(n), label: n };
     });
     const edges = rels.map((r) => ({ from: nameKey(r.from), to: nameKey(r.to), label: r.type, tone: toneOf(r.type) }));

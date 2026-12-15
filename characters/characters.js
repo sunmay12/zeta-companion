@@ -15,6 +15,9 @@
     goto: "zeta-companion/profile-goto",
     scrollSave: "zeta-companion/profile-scroll-save",
     scrollRestore: "zeta-companion/profile-scroll-restore",
+    userState: "zeta-companion/user-profile-state",
+    userRead: "zeta-companion/user-profile-read",
+    userClose: "zeta-companion/user-profile-close",
   };
 
   const READ_TIMEOUT_MS = 4000;
@@ -130,7 +133,7 @@
     if (ZetaStore.roomIdFromUrl(tab.url) !== run.roomId) throw new RunError("ROOM_CHANGED");
   }
 
-  // ---------- 한 번 시도: (지정한 행에서) 열기 → 읽기 → 닫기 ----------
+  // ---------- 한 번의 시도: (지정한 행에서) 열기 → 읽기 → 닫기 ----------
   // opts.rowKey: 그 메시지 행 안에서만 프로필 버튼 탐색. opts.linked: 팝업 이름이 말풍선 이름으로 시작해도('에드먼드' ↔ '에드먼드 휘트모어') 같은 인물 인정 (버튼이 그 말풍선 블록에서 눌렸으므로)
   // 반환 { ok:true, profile } | { ok:false, error } — 닫기 실패 등 치명 문제는 RunError throw (호출측이 저장 후 중단)
   async function attemptOnce(run, c, frameIds, opts = {}) {
@@ -266,6 +269,146 @@
     }
   }
 
+  // ---------- 주인공(나) 프로필: 내 말풍선 프로필 버튼 → '추천 대화 프로필' 선택 화면 읽기 → 닫기 ----------
+  // 읽기 전용: 화면 안의 어떤 프로필도 클릭하지 않음 (선택 변경 금지). 열기/닫기만. 캐릭터 수집과 같은 안전 규칙(열린 창 있으면 중단, 닫기 실패 시 중단)
+  async function userScreens(run, frameIds) {
+    const answers = await Promise.all(frameIds.map(async (frameId) => ({ frameId, r: await sendToFrame(run.tabId, frameId, { type: MSG.userState }) })));
+    return answers.filter((a) => a.r.ok && a.r.open).map((a) => a.frameId);
+  }
+
+  async function readUserFromAnyFrame(run, frameIds) {
+    const requestId = crypto.randomUUID();
+    run.requestId = requestId;
+    const calls = frameIds.map((frameId) => sendToFrame(run.tabId, frameId, { type: MSG.userRead, requestId, timeoutMs: READ_TIMEOUT_MS }).then((r) => ({ frameId, r })));
+    const hit = await firstDecisive(calls, ({ r }) => (r.ok ? ["found", "not_selected", "ambiguous"].includes(r.status) : !TRANSPORT_CODES.has(r.error?.code)));
+    for (const frameId of frameIds) sendToFrame(run.tabId, frameId, { type: MSG.cancel, requestId }).catch(() => {});
+    run.requestId = null;
+    return hit;
+  }
+
+  async function closeUserScreens(run, frameIds) {
+    for (const frameId of await userScreens(run, frameIds)) {
+      const res = await sendToFrame(run.tabId, frameId, { type: MSG.userClose, timeoutMs: 1500 }, 3500);
+      if (!res.ok) throw new RunError("CLOSE_FAILED", ERROR_TEXT.CLOSE_FAILED, { error: res.error });
+    }
+    if ((await userScreens(run, frameIds)).length) throw new RunError("CLOSE_FAILED", ERROR_TEXT.CLOSE_FAILED);
+  }
+
+  // 반환 { ok:true, profile } | { ok:false, error } | { ok:false, notSelected:true } | { aborted:true }
+  async function attemptUserOnce(run, u, frameIds, rowKey = null) {
+    if ((await userScreens(run, frameIds)).length || (await openPanels(run, frameIds)).length) throw new RunError("PANEL_ALREADY_OPEN", null, { titles: ["내 프로필"] });
+    let outcome, closeError = null, clicked = false;
+    try {
+      const openMsg = { type: MSG.open, name: u.name, imageKey: u.imageKey, rowKey };
+      const open = await sendToFrame(run.tabId, run.frameId, openMsg);
+      if (!open.ok) {
+        if (open.error?.code === "PANEL_ALREADY_OPEN") throw new RunError("PANEL_ALREADY_OPEN", null, open.error.detail);
+        return { ok: false, error: open.error };
+      }
+      clicked = true;
+      let hit = await readUserFromAnyFrame(run, frameIds);
+      if (!hit && !run.abort) { // 안 열렸으면 한 번만 재클릭 (열려 있으면 재읽기)
+        if (!(await userScreens(run, frameIds)).length) {
+          const again = await sendToFrame(run.tabId, run.frameId, openMsg);
+          if (again.ok) hit = await readUserFromAnyFrame(run, frameIds);
+        } else hit = await readUserFromAnyFrame(run, frameIds);
+      }
+      if (!hit && run.abort) outcome = { aborted: true };
+      else if (!hit) outcome = { ok: false, error: { code: "OPEN_TIMEOUT", message: ERROR_TEXT.OPEN_TIMEOUT } };
+      else if (!hit.r.ok) outcome = { ok: false, error: hit.r.error };
+      else if (hit.r.status === "found") outcome = { ok: true, profile: { title: hit.r.title, description: hit.r.description, image: hit.r.image } };
+      else if (hit.r.status === "not_selected") outcome = { ok: false, notSelected: true };
+      else outcome = { ok: false, error: { code: "PROFILE_FAILED", message: "선택된 추천 대화 프로필을 하나로 특정하지 못했어요." } };
+    } finally {
+      if (clicked) {
+        try {
+          await closeUserScreens(run, frameIds);
+          await closeOpened(run, frameIds, u.name); // 선택 화면이 아닌 다른 팝업이 열렸어도(우리가 클릭한 결과) 닫음. 열린 게 없으면 no-op
+        } catch (e) { closeError = e; }
+      }
+    }
+    if (closeError) { closeError.outcome = outcome; throw closeError; }
+    return outcome;
+  }
+
+  // 내 말풍선 정보: 가장 최근 사용자 메시지의 이름 + 프로필 버튼이 있는 행들 (최신순)
+  function userTarget(run) {
+    const msgs = run.conversation?.messages || [];
+    let name = null;
+    const rows = [];
+    msgs.forEach((m, i) => {
+      if (m?.type !== "user") return;
+      const nm = String(m.speaker ?? m.avatar ?? "").trim();
+      if (nm) name = nm;
+      if (m.rowKey && m.avatarSrc) rows.push({ rowKey: m.rowKey, rowIndex: Number.isInteger(m.index) ? m.index : null, pos: i });
+    });
+    if (!name) return null;
+    const seen = new Set();
+    const uniq = rows.sort((a, b) => b.pos - a.pos).filter((r) => (seen.has(r.rowKey) ? false : seen.add(r.rowKey)));
+    return { name, imageKey: ZetaStore.deriveUserProfile(msgs)?.imageKey || null, rows: uniq };
+  }
+
+  async function collectUserOnce(run, u, frameIds) {
+    const tried = new Set(view.room?.userProfile?.collection?.triedRows || []);
+    const triedNow = [];
+    let attempts = 0, last = null;
+    const done = (o) => ({ ...o, triedRows: triedNow, attempts });
+    try {
+      attempts += 1;
+      const first = await attemptUserOnce(run, u, frameIds);
+      if (first.aborted || first.ok || first.notSelected) return done(first);
+      last = first.error;
+      if (ZetaStore.stateForErrorCode(last?.code) === "EXTRACTION_FAILED" || last?.code === "PANEL_ALREADY_OPEN") return done({ ok: false, error: last });
+      const rows = [...u.rows.filter((r) => !tried.has(r.rowKey)), ...u.rows.filter((r) => tried.has(r.rowKey))].slice(0, ROW_TRIES);
+      if (!rows.length) return done({ ok: false, error: { code: "NO_CANDIDATE_ROW", message: ERROR_TEXT.NO_CANDIDATE_ROW } });
+      const verified = !!run.conversation?.meta?.fullCollect?.verified;
+      for (const row of rows) {
+        if (run.abort) return { aborted: true };
+        await scrollSave(run);
+        const g = await sendToFrame(run.tabId, run.frameId, { type: MSG.goto, rowKey: row.rowKey, rowIndex: verified ? row.rowIndex : null, timeoutMs: 60000 }, 15000);
+        triedNow.push(row.rowKey);
+        if (!g.ok) { last = g.error?.code === "TRANSPORT" || g.error?.code === "NO_REPLY" ? g.error : { code: "ROW_NOT_RENDERED", message: ERROR_TEXT.ROW_NOT_RENDERED }; continue; }
+        attempts += 1;
+        const r = await attemptUserOnce(run, u, frameIds, row.rowKey);
+        if (r.aborted || r.ok || r.notSelected) return done(r);
+        last = r.error;
+        if (r.error?.code === "PANEL_ALREADY_OPEN" || ZetaStore.stateForErrorCode(r.error?.code) === "EXTRACTION_FAILED") break;
+      }
+      return done({ ok: false, error: last || { code: "AVATAR_NOT_FOUND", message: ERROR_TEXT.AVATAR_NOT_FOUND } });
+    } finally {
+      await scrollRestore(run).catch(() => {});
+    }
+  }
+
+  // collect() 끝에서 호출. 실패해도 캐릭터 수집 결과·기존 주인공 데이터는 그대로 (실패 상태만 기록)
+  async function collectUserProfile(run) {
+    const roomId = run.roomId;
+    const u = userTarget(run);
+    if (!u || !roomId) return;
+    const room = await ZetaStore.loadRoom(roomId);
+    if (!ZetaStore.needsUserCollection(room.userProfile, run.force)) return;
+    run.current = u.name;
+    render();
+    await assertSameRoom(run);
+    const frameIds = run.frameIds || (run.frameIds = await injectProfileFrames(run.tabId));
+    const saveOutcome = (out) => persist(roomId, (r) => {
+      const now = nowIso();
+      if (out.ok) r.userProfile = ZetaStore.applyUserProfile(r.userProfile, { name: u.name, ...out.profile }, now);
+      else if (out.notSelected) r.userProfile = ZetaStore.applyUserFailure(r.userProfile, u.name, null, now, { state: ZetaStore.STATES.NOT_AVAILABLE });
+      else r.userProfile = ZetaStore.applyUserFailure(r.userProfile, u.name, out.error, now, { triedRows: out.triedRows, attempts: out.attempts || 1 });
+      return r;
+    });
+    let out;
+    try {
+      out = await collectUserOnce(run, u, frameIds);
+    } catch (err) {
+      if (err instanceof RunError && err.code === "CLOSE_FAILED" && err.outcome && !err.outcome.aborted) await saveOutcome(err.outcome); // 읽은 내용 보존 후 중단
+      throw err;
+    }
+    if (out.aborted) return;
+    await saveOutcome(out);
+  }
+
   // ---------- 저장 도우미 ----------
   async function persist(roomId, mutate) {
     try {
@@ -379,6 +522,15 @@
       run.fatal = { code, message: code === "STORAGE" ? err.message : errText(err), detail: err?.detail };
       if (!(err instanceof RunError) && code === "UNEXPECTED") console.error("[Zeta Companion] 프로필 수집 오류", err);
     } finally {
+      // 주인공 프로필: 캐릭터 수집이 정상 종료됐을 때만, 별도 단계로 (실패해도 위 결과 유지)
+      if (roomId && !run.fatal && !run.abort) {
+        try { await collectUserProfile(run); }
+        catch (err) {
+          const code = err?.code || (err instanceof ZetaStore.StorageError ? "STORAGE" : "UNEXPECTED");
+          run.fatal = { code, message: code === "STORAGE" ? err.message : errText(err), detail: err?.detail };
+          if (!(err instanceof RunError) && code === "UNEXPECTED") console.error("[Zeta Companion] 주인공 프로필 수집 오류", err);
+        }
+      }
       run.finished = true;
       run.current = null;
       setLoadButton(false);
@@ -492,6 +644,7 @@
     else if (unknownProfile) { chipText = "프로필 확인 안 됨"; chipKind = "idle"; }
     if (active) { chipText = "수집 중"; chipKind = "busy"; }
     const chipRow = el("div", "chip-row");
+    if (rec.isUser) chipRow.append(el("span", "count-chip", "나(사용자)"));
     chipRow.append(el("span", `status-chip is-${chipKind}`, chipText));
     if (rec.messageCount > 0) chipRow.append(el("span", "count-chip", `대사 ${rec.messageCount}회`));
     titles.append(chipRow);
@@ -511,7 +664,7 @@
       original.append(el("p", "profile-empty",
         noProfile ? "제타에서 제공하는 기본 프로필이 없어요."
         : unknownProfile ? "어느 프로필인지 확실하지 않아서 수집하지 않았어요. (프로필 이미지의 이름이 달라요)"
-        : state === "NOT_AVAILABLE" ? "이 등장인물은 프로필을 제공하지 않는 것으로 확인됐어요."
+        : state === "NOT_AVAILABLE" ? (rec.isUser ? "제타에서 선택된 추천 대화 프로필이 없어요." : "이 등장인물은 프로필을 제공하지 않는 것으로 확인됐어요.")
         : failedState ? "아직 가져오지 못했어요. '다시 수집'으로 다른 대화 위치에서 다시 시도할 수 있어요."
         : "아직 수집하지 않았어요."));
     }
@@ -543,11 +696,23 @@
     return card;
   }
 
+  // 주인공(나) 카드용: room.userProfile → 일반 카드와 같은 모양의 보기용 객체 (저장 데이터는 그대로, 분석은 analysisUi가 이름으로 연결)
+  function userRecOf(room) {
+    const up = room?.userProfile;
+    if (!up?.name || !(up.image || up.originalProfile || up.collection)) return null;
+    return {
+      id: `user:${up.nameKey || up.name}`, name: up.name, isUser: true, profileStatus: "available",
+      profileImage: up.image || up.originalProfile?.image || null, imageKey: up.imageKey || null,
+      originalProfile: up.originalProfile || null, conversationAnalysis: {}, messageCount: 0, collection: up.collection,
+    };
+  }
+
   function render() {
     const panel = $panel();
     if (!panel) return;
     const room = view.room;
-    const hasData = !!room && room.order.length > 0;
+    const userRec = userRecOf(room);
+    const hasData = !!room && (room.order.length > 0 || !!userRec);
     const real = hasData || isBusy() || !!view.run?.fatal || !!view.storageError;
     const wasReal = view.realMode;
     view.realMode = real;
@@ -593,6 +758,9 @@
     }
     if (run?.message && !run.fatal) panel.append(el("div", "collect-note", run.message));
 
+    // 주인공(나) 카드: 맨 위. 일반 인물/'그 밖의 인물'과 중복 생성 안 함 (아래 appendExtraCards에 함께 넘겨 제외)
+    if (userRec) panel.append(characterCard(userRec, run));
+
     // 캐릭터 카드
     // 대사 많은 인물 위로 (같으면 먼저 등장한 순)
     const recs = (room?.order || []).map((id) => room.characters[id]).filter(Boolean);
@@ -600,7 +768,7 @@
       .forEach(({ rec }) => panel.append(characterCard(rec, run)));
 
     // 4단계: 수집 기록 없지만 대화 분석에서 확인된 인물 (사용자 등)
-    if (window.ZetaAnalysis) window.ZetaAnalysis.appendExtraCards(panel, recs);
+    if (window.ZetaAnalysis) window.ZetaAnalysis.appendExtraCards(panel, userRec ? [...recs, userRec] : recs);
 
     // 이름 모르는 말풍선은 인물화 불가 → 개수만 안내
     if (view.unnamed > 0) panel.append(el("div", "collect-note", `이름을 알 수 없는 말풍선 ${view.unnamed}개는 등장인물에 넣지 않았어요.`));

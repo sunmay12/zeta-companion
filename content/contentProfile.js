@@ -24,6 +24,9 @@
     goto: "zeta-companion/profile-goto",
     scrollSave: "zeta-companion/profile-scroll-save",
     scrollRestore: "zeta-companion/profile-scroll-restore",
+    userState: "zeta-companion/user-profile-state",
+    userRead: "zeta-companion/user-profile-read",
+    userClose: "zeta-companion/user-profile-close",
   };
 
   const norm = (s) => String(s ?? "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -296,5 +299,134 @@
     return { ok: true };
   }
 
-  Object.assign(Z, { MSG_PROFILE, findRowWrapper, handleCancel, handleClose, handleOpen, handleRead, handleState });
+
+  // =====================================================================
+  // 주인공(내) 프로필: 내 말풍선의 프로필 버튼(열기는 위 handleOpen 재사용) → 프로필 선택 화면 읽기 → 닫기
+  // 화면 구조(사용자 제공 실제 DOM): 제목 "추천 대화 프로필" / "내 대화 프로필" 아래에 행(button > 이미지 + 이름 span + 설명 span)
+  // 선택된 추천 프로필 = 추천 영역 + 비활성(disabled) 버튼 + 이미지 옆 체크 아이콘 (클래스 이름만으로 판단 안 함)
+  // ⚠ 제목 요소 종류·화면 래퍼(dialog 여부)는 UNVERIFIED → 제목 텍스트로 찾고, 클릭은 열기/닫기 외 절대 안 함 (프로필 선택 변경 금지)
+  // =====================================================================
+  const USER_SECTION = { recommended: "추천 대화 프로필", mine: "내 대화 프로필" };
+  const USER_DEFAULT_IMG = /\/default-profile|\/user-chat-profile-image\//i;
+
+  const leafWithText = (roots, text) =>
+    queryAll(roots, "h1,h2,h3,h4,h5,h6,p,span,div,strong,label,legend")
+      .filter((e) => !e.children.length && norm(e.textContent) === norm(text) && !e.closest(SELECTORS.body) && isVisible(e));
+
+  // 프로필 행 후보: 이미지 + (이미지 래퍼 밖) 텍스트 span 이 있는 button
+  function userRowInfo(btn) {
+    const img = btn.querySelector("img");
+    if (!img) return null;
+    const wrap = img.parentElement;
+    const spans = [...btn.querySelectorAll("span")].filter((x) => !wrap.contains(x) && x.textContent.trim());
+    if (!spans.length) return null;
+    return { btn, img, wrap, spans };
+  }
+
+  // 체크 표시: 이미지 래퍼 안에 이미지 말고 다른 요소(아이콘 svg 등)가 있음
+  const hasCheckMark = (info) => [...info.wrap.children].some((c) => c !== info.img && (c.tagName.toLowerCase() === "svg" || c.querySelector("svg") || c.children.length || c.textContent.trim()));
+
+  // 줄바꿈 보존 텍스트 (BR → 줄바꿈, 텍스트 노드 안 \n 유지) → 줄별 공백 정리
+  function textWithBreaks(node) {
+    let out = "";
+    const walk = (n) => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) out += c.nodeValue;
+        else if (c.nodeType === 1) { if (c.tagName === "BR") out += "\n"; else walk(c); }
+      }
+    };
+    walk(node);
+    return out.replace(/\r/g, "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  // 이미지 주소: 원본 보존. 이중 이스케이프(&amp;)만 풀고 절대 주소화, https만
+  function cleanImageUrl(img) {
+    const raw = (img.getAttribute("src") || "").replace(/&amp;/g, "&").trim();
+    if (!raw) return null;
+    try { const u = new URL(raw, img.ownerDocument.baseURI); return u.protocol === "https:" ? u.href : null; } catch { return null; }
+  }
+
+  // 화면 분석: { open, selected, rows, ambiguous }  — open: '추천 대화 프로필' 제목이 보임
+  function findUserProfileScreen() {
+    const roots = collectRoots();
+    const rec = leafWithText(roots, USER_SECTION.recommended)[0];
+    const mine = leafWithText(roots, USER_SECTION.mine)[0] || null;
+    if (!rec && !mine) return { open: false };
+    const anchor = rec || mine;
+    // 제목에서 위로: 행이 있고 채팅 본문은 없는 가장 가까운 범위
+    let scope = anchor, rows = [];
+    for (let i = 0; i < 8 && scope.parentElement; i++) {
+      scope = scope.parentElement;
+      if (scope.querySelector(SELECTORS.body)) { rows = []; break; }
+      rows = [...scope.querySelectorAll("button")].map(userRowInfo).filter(Boolean);
+      if (rows.length && (!rec || !mine || (scope.contains(rec) && scope.contains(mine)))) break;
+      rows = [];
+    }
+    const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
+    // 추천 영역 = '추천 대화 프로필' 제목 뒤 ~ '내 대화 프로필' 제목 앞 (문서 순서). 제목 없는 쪽은 경계 없음
+    const inRecommended = (info) => !!rec && !!(rec.compareDocumentPosition(info.btn) & FOLLOWING) && (!mine || !!(info.btn.compareDocumentPosition(mine) & FOLLOWING));
+    const recRows = rows.filter(inRecommended).map((info) => {
+      const disabled = info.btn.disabled || info.btn.getAttribute("aria-disabled") === "true";
+      const check = hasCheckMark(info);
+      const src = info.img.getAttribute("src") || "";
+      return { info, disabled, check, isDefault: USER_DEFAULT_IMG.test(src) };
+    });
+    // 선택됨 판정: 체크 있는 행이 하나면 그것, 아니면 비활성 행이 하나면 그것, 둘 다 모호하면 null (추측 안 함)
+    const checked = recRows.filter((r) => r.check);
+    const disabledOnes = recRows.filter((r) => r.disabled);
+    let selected = checked.length === 1 ? checked[0] : !checked.length && disabledOnes.length === 1 ? disabledOnes[0] : null;
+    const ambiguous = !selected && (checked.length > 1 || disabledOnes.length > 1);
+    return { open: true, hasRecommended: !!rec, selected, ambiguous, rowCount: recRows.length, anchor };
+  }
+
+  function readSelectedUserProfile() {
+    const scr = findUserProfileScreen();
+    if (!scr.open) return null;
+    if (!scr.selected || scr.selected.isDefault) return { screen: scr, profile: null };
+    const { info } = scr.selected;
+    const title = info.spans[0].textContent.trim();
+    const description = info.spans.slice(1).map(textWithBreaks).filter(Boolean).join("\n");
+    return { screen: scr, profile: { title, description, image: cleanImageUrl(info.img) } };
+  }
+
+  function handleUserState() {
+    return { ok: true, open: findUserProfileScreen().open, isTop: window === window.top };
+  }
+
+  // 반환 status: found(선택된 추천 프로필 읽음) / not_selected(화면은 열렸는데 선택된 추천 프로필 없음) / ambiguous / none(화면 안 열림)
+  async function handleUserRead({ requestId, timeoutMs = 4000 }) {
+    // 선택된 추천 프로필이 읽힐 때까지 대기 (화면·행이 늦게 그려질 수 있음). 시간 초과 시 아래에서 마지막 판단
+    const hit = await waitFor(() => { const r = readSelectedUserProfile(); return r?.profile ? r : null; }, timeoutMs, requestId);
+    if (cancelled.has(requestId)) return { ok: true, status: "cancelled" };
+    if (hit?.profile) return { ok: true, status: "found", ...hit.profile, isTop: window === window.top };
+    // 마지막으로 한 번 더 판단 (행이 늦게 그려지는 중일 수 있어 위 대기를 모두 소진한 뒤)
+    const last = readSelectedUserProfile();
+    if (!last) return { ok: true, status: "none" };
+    if (last.profile) return { ok: true, status: "found", ...last.profile, isTop: window === window.top };
+    if (last.screen.ambiguous) return { ok: true, status: "ambiguous" };
+    return { ok: true, status: "not_selected", rowCount: last.screen.rowCount };
+  }
+
+  async function handleUserClose({ timeoutMs = 1500 }) {
+    const gone = () => (findUserProfileScreen().open ? null : true);
+    const scr = findUserProfileScreen();
+    if (!scr.open) return { ok: true, status: "already-closed" };
+    const doc = scr.anchor.ownerDocument;
+    const dlg = scr.anchor.closest('[role="dialog"],[aria-modal="true"]');
+    const btn = dlg && [...dlg.querySelectorAll('button, [role="button"]')].find((b) => {
+      if (!isVisible(b) || userRowInfo(b)) return false;
+      const label = (b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent || "").trim();
+      return /^(close|닫기|닫음|dismiss)$/i.test(label) || /닫기|close/i.test(b.getAttribute("aria-label") || "");
+    });
+    if (btn) { btn.click(); if (await waitFor(gone, timeoutMs)) return { ok: true, status: "closed", method: "button" }; }
+    if (gone() === true) return { ok: true, status: "closed", method: "button" };
+    const win = doc.defaultView;
+    const init = { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true };
+    const target = doc.activeElement || doc.body;
+    for (const type of ["keydown", "keyup"]) { target.dispatchEvent(new win.KeyboardEvent(type, init)); if (target !== doc) doc.dispatchEvent(new win.KeyboardEvent(type, init)); }
+    if (await waitFor(gone, timeoutMs)) return { ok: true, status: "closed", method: "escape" };
+    return fail("CLOSE_FAILED", "프로필 창이 닫혔는지 확인하지 못했어요.", { triedButton: !!btn });
+  }
+
+  Object.assign(Z, { MSG_PROFILE, findRowWrapper, handleCancel, handleClose, handleOpen, handleRead, handleState, handleUserClose, handleUserRead, handleUserState });
 })();

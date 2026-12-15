@@ -34,7 +34,10 @@
     "3. Do not invent facts. If something is not clearly shown, leave it out. For personality traits use basis \"observed\" only when the text directly shows it, otherwise basis \"inferred\".",
     "4. Official profile text (KNOWN_SPEAKERS.profile) is background only. It is NOT evidence and must not be copied into traits unless the conversation shows it.",
     "5. Narration messages have no speaker. Do not guess who spoke them, but you may use them as evidence for events or states.",
-    "6. Include minor characters who speak or are clearly acted upon, even without a profile. The user's own persona (type \"user\") may appear in relationships.",
+    "6. Include minor characters who speak or are clearly acted upon, even without a profile.",
+    "6a. The user's own persona (role starting with \"user persona\", the protagonist) is a full character: analyse it exactly like any other character (description, traits, observedActions, currentState, relationships). Do not skip it just because it has the fewest lines. Add an entry to characters whenever NEW_MESSAGES clearly show something about it.",
+    "6b. Evidence about the protagonist is NOT only its own lines. Also use narration and other characters' messages that mention it by name or address it as \"you\" (당신/너/네가), what others say about it, how others react to it, and what it does or decides in its own messages. Relationships between the protagonist and other characters follow rule 7.",
+    "6c. The same evidence standard applies to the protagonist as to everyone else: no invented facts, ids copied from NEW_MESSAGES. If NEW_MESSAGES show nothing clear about it, leave it out rather than guessing.",
     "7. Only output a relationship when the messages clearly show it. Never output uncertain relationships. confidence must be \"high\" or \"medium\".",
     "8. Changes vs contradictions: if something changed over time (e.g. enemies became allies) set change=\"shifted\". If the new messages conflict with the previous analysis without a clear change over time, set change=\"contradiction\". Otherwise change=\"new\".",
     "9. Write all text values in Korean, concise. Use names exactly as in KNOWN_SPEAKERS when the character is a speaker.",
@@ -96,7 +99,7 @@
       const p = profiles.find((x) => nameKey(x.name) === k);
       speakers.push({
         name: m.speaker,
-        role: m.type === "user" ? "user persona" : "character",
+        role: m.type === "user" ? "user persona (protagonist)" : "character",
         profile: p?.description ? clip(p.description, maxProfileChars) : null,
       });
     }

@@ -1,5 +1,5 @@
 // analysisService.js — 분석 "흐름" 지휘 (화면·AI 회사 무관)
-// onConversationLoaded → 대화 병합·저장 → (설정/동의/키 확인) → 새 메시지 청크별: Provider 호출 → 응답 검증 → 누적 병합 → 대화·분석 함께 저장
+//   onConversationLoaded -> 대화 병합+저장 -> (설정/동의/키 확인) -> 새 메시지 청크별: Provider 호출 -> 응답 검증 -> 누적 병합 -> 대화+분석 함께 저장
 // 의존성(store, core, adapter, config…)은 모두 외부 주입 → Node 테스트에서 가짜 저장소/Provider로 흐름 검증, 모델 교체 시 이 파일 수정 불필요
 // 개인정보: 설정 꺼짐/동의·키 없음이면 어떤 경우에도 Provider 호출 안 함
 

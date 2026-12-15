@@ -7,7 +7,7 @@
 
   // 파일 간 공유 네임스페이스 (같은 프레임 격리 환경, 로드 순서 = 의존 순서)
   const Z = (globalThis.ZetaContent = globalThis.ZetaContent || {});
-  const { MSG_EXTRACT, MSG_PROFILE, anchorOf, extractMessages, fail, findScroller, goTo, handleCancel, handleClose, handleGotoRow, handleOpen, handleRead, handleScrollRestore, handleScrollSave, handleState, metrics, movement, scrollByDy, setFromBottom, setFromTop, settle, sleep } = Z;
+  const { MSG_EXTRACT, MSG_PROFILE, anchorOf, extractMessages, fail, findScroller, goTo, handleCancel, handleClose, handleGotoRow, handleOpen, handleRead, handleScrollRestore, handleScrollSave, handleState, handleUserClose, handleUserRead, handleUserState, metrics, movement, scrollByDy, setFromBottom, setFromTop, settle, sleep } = Z;
 
   // =====================================================================
   // 5단계: 전체 대화 수집 (위로 스크롤하며 과거 메시지 수집)
@@ -389,6 +389,9 @@
     [MSG_PROFILE.read]: handleRead,
     [MSG_PROFILE.close]: handleClose,
     [MSG_PROFILE.cancel]: handleCancel,
+    [MSG_PROFILE.userState]: handleUserState,
+    [MSG_PROFILE.userRead]: handleUserRead,
+    [MSG_PROFILE.userClose]: handleUserClose,
     [MSG_COLLECT.start]: handleCollectStart,
     [MSG_COLLECT.status]: handleCollectStatus,
     [MSG_COLLECT.cancel]: handleCollectCancel,
