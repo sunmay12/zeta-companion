@@ -1,12 +1,10 @@
 // aiStore.js — AI 분석 데이터 저장/불러오기 전용 (AI 호출·화면과 분리)
 // chrome.storage.local 키
-//   zc:settings           → { apiKey, enabled, consentVersion, consentAt }   (사용자 설정 + API Key)
+//   zc:settings           → { apiKey, enabled, autoAnalyze, consentVersion, consentAt }   (사용자 설정 + API Key)
 //   zc:conv:<roomId>      → 방별 대화 원문(분석 여부 표시 포함)
 //   zc:analysis:<roomId>  → 방별 누적 분석 결과
 //   (기존) zc:room:<roomId> → 캐릭터 프로필 수집 데이터 (storage.js)
 //
-// API Key는 chrome.storage.local에 평문 저장 — 프로필/확장 데이터 열람 가능자는 읽을 수 있음.
-// 완벽한 비밀 저장소 아님 -> 설정 화면에서 안내
 
 (function (root) {
   "use strict";
@@ -26,7 +24,7 @@
     analysis: (id) => `zc:analysis:${id}`,
   };
 
-  const DEFAULT_SETTINGS = Object.freeze({ apiKey: "", enabled: false, consentVersion: null, consentAt: null });
+  const DEFAULT_SETTINGS = Object.freeze({ apiKey: "", enabled: false, autoAnalyze: true, consentVersion: null, consentAt: null }); // autoAnalyze 기본 켜짐 = 기존 동작 유지
 
   function defaultArea() {
     if (typeof chrome !== "undefined" && chrome.storage?.local) return chrome.storage.local;

@@ -65,6 +65,7 @@
           view.userProfile = null;
           view.charImages = new Map();
         }
+        view.roomsAnalyzed = await countAnalyzedRooms();
         renderAll();
       } while (again);
     } catch (err) {
@@ -74,6 +75,42 @@
       refreshing = false;
     }
   }
+
+  // 분석한 대화 = 분석 결과가 저장된 전체 대화방 수 / 등장인물 = 현재 대화방 인물 카드 수 (실제 저장 데이터)
+  async function countAnalyzedRooms() {
+    try {
+      const all = await chrome.storage.local.get(null);
+      let n = 0;
+      for (const [k, v] of Object.entries(all || {})) if (k.startsWith("zc:analysis:") && v && ((v.characters || []).length || v.story?.summary)) n++;
+      return n;
+    } catch { return 0; }
+  }
+  // 분석 현황: 채팅방 밖 = 전체 대화방 기준(분석한 대화 수) / 채팅방 안 = 현재 방 기준(메시지·등장인물)
+  function statsModel() {
+    const inRoom = !!view.roomId;
+    const cards = document.querySelectorAll("#panel-characters .char-card").length;
+    if (!inRoom) return { a: { num: view.roomsAnalyzed || 0, label: "분석한 대화", sub: "전체 대화방 기준" }, b: null };
+    const msgs = view.conv?.messages || [];
+    const total = msgs.length;
+    const done = msgs.filter((m) => m.analyzed).length;
+    let a;
+    if (state.loading) {
+      const n = state.collectLoaded;
+      a = { num: n == null ? "…" : n, label: "수집 중인 대화", sub: "현재 채팅방 · 불러오는 중" };
+    } else if (!total) a = { num: 0, label: "수집한 대화", sub: "현재 채팅방 · 아직 불러오지 않았어요" };
+    else if (done > 0) a = { num: done, label: "분석한 대화", sub: done < total ? `현재 채팅방 기준 · 전체 ${total}개 중` : "현재 채팅방 기준" };
+    else a = { num: total, label: "수집한 대화", sub: "현재 채팅방 · 아직 분석 전이에요" };
+    return { a, b: { num: cards, label: "등장인물", sub: "현재 채팅방 기준" } };
+  }
+  function renderStats() {
+    const m = statsModel();
+    const set = (id, t) => { const e = $(id); if (e) e.textContent = String(t); };
+    set("stat-rooms", m.a.num); set("stat-rooms-label", m.a.label); set("stat-rooms-sub", m.a.sub);
+    if (m.b) { set("stat-chars", m.b.num); set("stat-chars-label", m.b.label); set("stat-chars-sub", m.b.sub); }
+    const tile = $("stat-chars-tile"); if (tile) tile.hidden = !m.b; // 채팅방 밖: 현재 방 기준 값 없음 → 숨김
+    document.querySelector(".stats")?.classList.toggle("single", !m.b);
+  }
+  const hasData = () => hasAnalysis() || (view.conv?.messages?.length || 0) > 0;
 
   const hasAnalysis = () => !!view.analysis && (view.analysis.characters.length > 0 || !!view.analysis.story?.summary);
 
@@ -94,7 +131,7 @@
     const list = (ids || []).map((id) => msgById().get(id)).filter(Boolean);
     if (!list.length) return null;
     const d = el("details", "evidence");
-    d.append(el("summary", "", `${label} ${list.length}개`));
+    d.append(el("summary", "", label === "근거" ? `관련 대화 ${list.length}개 보기` : `${label} ${list.length}개 보기`));
     const ul = el("ul", "evidence-list");
     for (const m of list) {
       const li = el("li");
@@ -105,13 +142,13 @@
     return d;
   }
 
-  const reviewTag = () => el("span", "review-tag", "재검토 필요");
+  const reviewTag = () => el("span", "review-tag", "다시 확인 필요");
 
   // ---------- 상태줄 ----------
   const SETUP_TEXT = {
-    DISABLED: "AI 분석이 꺼져 있어요. 설정에서 켜면 새 대화를 자동으로 분석해요.",
-    NO_CONSENT: "AI 분석을 쓰려면 설정에서 데이터 전송 안내를 확인하고 동의해 주세요.",
-    NO_KEY: "설정에서 Gemini API Key를 입력해 주세요.",
+    DISABLED: "AI 분석이 꺼져 있어요. 설정에서 켜면 인물과 이야기를 자동으로 정리해 줘요.",
+    NO_CONSENT: "AI 분석을 쓰려면 설정에서 데이터 사용 안내를 확인하고 동의해 주세요.",
+    NO_KEY: "설정에서 Gemini API Key를 입력하면 AI 분석을 쓸 수 있어요.",
   };
 
   const reasonText = (r) => (typeof COLLECT_REASON !== "undefined" ? COLLECT_REASON[r] : null) || r || "원인 불명";
@@ -121,52 +158,53 @@
     if (!box) return;
     box.replaceChildren();
     const st = view.status;
-    const mode = st?.mode === "initial" ? "전체 대화" : "신규 대화";
-    let chip = "분석 준비 중", kind = "idle", text = "제타 채팅방에서 대화를 불러오면 분석해요.";
+    let chip = "분석 대기", kind = "idle", text = "'대화 분석하기'를 누르면 대화를 불러와 분석해요.";
+    let tech = ""; // 개발자 정보로만 표시할 원문 오류
     const actions = [];
-    if (view.error) { chip = "분석 실패"; kind = "error"; text = view.error; }
+    if (view.error) { chip = "분석 실패"; kind = "error"; text = "분석 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."; tech = view.error; }
     else if (st) {
-      const pend = st.pending ? ` (대기 ${st.pending}개)` : "";
+      const pend = st.pending ? ` (새 대화 ${st.pending}개 대기)` : "";
       if (st.state === "analyzing") {
         const p = st.progress;
         chip = "분석 중"; kind = "busy";
-        text = p ? `${mode} 분석 중… ${p.done}/${p.total}개 완료` : `${mode}을 분석하고 있어요…`;
+        text = p ? `대화를 분석하고 있어요… (${p.done}/${p.total})` : "대화를 분석하고 있어요…";
       }
-      else if (st.state === "setup") { chip = st.pending ? "새로운 대화가 추가됨" : "분석 준비 중"; kind = "idle"; text = `${SETUP_TEXT[st.reason]}${pend}`; actions.push(["설정 열기", openSettings]); }
-      else if (st.state === "failed") { chip = "분석 실패"; kind = "error"; text = `${st.error?.message || "알 수 없는 오류"}${pend} 저장된 분석과 완료한 구간은 그대로예요. 다시 시도하면 남은 부분부터 이어서 분석해요.`; actions.push(["이어서 분석", runNow]); }
-      else if (st.state === "new-messages") { chip = "새로운 대화가 추가됨"; kind = "warn"; text = `${st.mode === "initial" ? "전체 대화 분석 대기" : "신규 대화"} ${st.pending}개.`; actions.push(["분석 실행", runNow]); }
-      else if (st.state === "done") { chip = "분석 완료"; kind = "ok"; text = "추가 분석할 대화 없음."; }
-      if (st.state === "done" || st.state === "new-messages") {
-        if (st.warnings) text += ` 근거를 확인하지 못한 항목 ${st.warnings}개는 저장하지 않았어요.`;
-      }
-      if (st.counts?.failed && st.state !== "analyzing") actions.push([`분석 실패 ${st.counts.failed}개 다시 시도`, retryFailed]);
+      else if (st.state === "setup") { chip = "설정 필요"; kind = "idle"; text = `${SETUP_TEXT[st.reason]}${pend}`; actions.push(["설정 열기", openSettings]); }
+      else if (st.state === "failed") { chip = "분석 실패"; kind = "error"; text = `분석을 마치지 못했어요.${pend} 이미 분석한 내용은 그대로이고, 이어서 분석할 수 있어요.`; tech = st.error?.message || "알 수 없는 오류"; actions.push(["이어서 분석", runNow]); }
+      else if (st.state === "new-messages") { chip = "새 대화"; kind = "warn"; text = `${st.mode === "initial" ? "아직 분석하지 않은 대화가 있어요." : `새 대화 ${st.pending}개를 분석할 수 있어요.`}`; actions.push(["지금 분석하기", runNow]); }
+      else if (st.state === "done") { chip = "분석 완료"; kind = "ok"; text = "최신 대화까지 분석했어요."; }
+      if (st.counts?.failed && st.state !== "analyzing") actions.push(["실패한 부분 다시 분석", retryFailed]);
       if (st.hasAnalysis && st.state !== "analyzing") actions.push(["분석 초기화", resetAnalysis, true]);
     }
+    if (chip === "분석 대기" && !actions.length && !tech) return; // 할 말 없는 대기 상태는 표시 안 함 (메인 버튼이 안내)
     const left = el("div", "ai-status-main");
     left.append(el("span", `status-chip is-${kind}`, chip), el("span", "ai-status-text", text));
     box.append(left);
+    if (tech) box.append(el("div", "ai-tech dev-only", tech));
 
-    // 수집 상태(원본)와 분석 상태는 분리 표시
     if (st?.counts?.total) {
       const c = st.counts;
-      const line = el("div", "ai-counts");
-      line.append(
-        el("span", "", `수집 ${c.total}개`),
-        el("span", "", `분석 완료 ${c.completed}`),
-        el("span", "", `대기 ${c.pending}`),
-      );
+      const sync = st.sync || {};
+      // 사용자용: 불러오기가 불완전하거나 분석에서 뺀 것이 있을 때만 알림
+      const notes = [];
+      if (!sync.initialCollectionCompleted) notes.push(sync.lastCollectionComplete === false ? `대화를 처음부터 다 불러오지 못했어요. (${reasonText(sync.reason)})` : "아직 대화를 처음부터 불러오지 않았어요. '대화 불러오기'를 누르면 처음부터 불러와요.");
+      if (st.unplaced) notes.push(`순서를 확인하지 못한 대화 ${st.unplaced}개는 분석에서 뺐어요.`);
+      if (st.reviewItems) notes.push(`수정된 대화에 기댄 분석 ${st.reviewItems}건은 다시 확인이 필요해요.`);
+      if (st.warnings && (st.state === "done" || st.state === "new-messages")) notes.push(`근거를 찾지 못한 항목 ${st.warnings}개는 저장하지 않았어요.`);
+      if (notes.length) {
+        const coll = el("div", "ai-collect");
+        for (const n of notes) coll.append(el("span", "warn", n));
+        box.append(coll);
+      }
+      // 개발자용: 수치·수집 상태
+      const line = el("div", "ai-counts dev-only");
+      line.append(el("span", "", `수집 ${c.total}개`), el("span", "", `분석 완료 ${c.completed}`), el("span", "", `대기 ${c.pending}`));
       if (c.needs_review) line.append(el("span", "warn", `재검토 ${c.needs_review}`));
       if (c.failed) line.append(el("span", "bad", `실패 ${c.failed}`));
+      line.append(el("span", sync.initialCollectionCompleted ? "ok" : "warn", sync.initialCollectionCompleted ? "전체 수집 완료(처음까지 확인)" : `전체 수집 미확인 (${sync.reason || "-"})`));
       box.append(line);
-      const sync = st.sync || {};
-      const coll = el("div", "ai-collect");
-      if (sync.initialCollectionCompleted) coll.append(el("span", "ok", "✓ 전체 대화 수집 완료 (처음까지 확인)"));
-      else coll.append(el("span", "warn", sync.lastCollectionComplete === false ? `전체 대화 수집 여부를 확인할 수 없음 (${reasonText(sync.reason)})` : "전체 대화 수집 전 — '대화 불러오기'를 누르면 처음까지 수집해요"));
-      if (st.unplaced) coll.append(el("span", "bad", `순서를 확정하지 못한 메시지 ${st.unplaced}개는 분석에 넣지 않았어요`));
-      if (st.reviewItems) coll.append(el("span", "warn", `수정된 메시지에 기반한 분석 ${st.reviewItems}건 재검토 필요`));
-      box.append(coll);
-      if (sync.initialCollectionCompleted) actions.push(["전체 다시 확인(수정 감지)", requestFullScan, true]);
-      else if (sync.lastCollectionComplete === false) actions.push(["전체 수집 다시 시도", requestFullScan]);
+      if (sync.initialCollectionCompleted) actions.push(["전체 다시 확인", requestFullScan, true]);
+      else if (sync.lastCollectionComplete === false) actions.push(["처음부터 다시 불러오기", requestFullScan]);
     }
     if (actions.length) {
       const row = el("div", "ai-status-actions");
@@ -186,7 +224,7 @@
     await runNow();
   }
 
-  const openSettings = () => { const d = $("ai-settings"); d.open = true; d.scrollIntoView?.({ block: "nearest" }); };
+  const openSettings = () => { if (typeof showSettings === "function") showSettings(); };
 
   async function runNow() {
     if (!view.roomId) return;
@@ -197,7 +235,7 @@
 
   async function resetAnalysis() {
     if (!view.roomId) return;
-    if (!window.confirm("이 대화방의 AI 분석 결과를 지울까요? (대화 원문과 캐릭터 프로필은 유지돼요)")) return;
+    if (!window.confirm("이 대화방의 AI 분석 결과를 지울까요? (불러온 대화와 인물 기본 프로필은 그대로예요)")) return;
     try { await service.resetAnalysis(view.roomId); } catch (err) { view.error = err.message; }
     await refresh();
   }
@@ -210,15 +248,27 @@
     const g = s ? service.gate(s) : "NO_KEY";
     chip.textContent = g ? (g === "DISABLED" ? "꺼짐" : "설정 필요") : "켜짐";
     chip.className = `status-chip is-${g ? "idle" : "ok"}`;
+    // API Key: 저장 여부만 명확히 (전체 키는 다시 보여주지 않음, 끝 4자리 마스킹)
+    const has = !!s?.apiKey;
+    const ks = $("ai-key-state");
+    if (ks) ks.textContent = has ? `등록된 키: ${"•".repeat(10)}${s.apiKey.slice(-4)}` : "아직 등록된 API Key가 없어요.";
+    const kb = $("ai-key-badge");
+    if (kb) { kb.textContent = has ? "등록됨" : "등록 안 됨"; kb.className = `status-chip is-${has ? "ok" : "idle"}`; }
+    $("ai-key-save").textContent = has ? "수정" : "등록";
+    $("ai-key").placeholder = has ? "새 API Key 붙여넣기 (수정)" : "API Key 붙여넣기";
+    $("ai-key-delete").disabled = !has;
     $("ai-consent").checked = !!s && s.consentVersion === window.ZetaAIConfig.consentVersion;
     $("ai-enabled").checked = !!s?.enabled;
+    $("ai-auto").checked = s?.autoAnalyze !== false;
+    const hint = $("auto-hint");
+    if (hint) hint.hidden = !(s && s.autoAnalyze === false);
   }
 
   const msg = (text, kind = "") => { const m = $("ai-settings-msg"); m.textContent = text; m.className = `ai-msg${kind ? ` is-${kind}` : ""}`; };
 
   async function setupSettings() {
     const s = await window.AiStore.getSettings();
-    $("ai-key").value = s.apiKey || "";
+    $("ai-key").value = ""; // 저장된 키를 입력칸에 다시 채우지 않음 (화면 노출 최소화)
 
     $("ai-key-toggle").addEventListener("click", () => {
       const input = $("ai-key");
@@ -230,8 +280,8 @@
 
     $("ai-key-save").addEventListener("click", async () => {
       const key = $("ai-key").value.trim();
-      if (!key) { msg("API Key를 입력해 주세요. (지우려면 '삭제'를 눌러요)", "error"); return; }
-      try { await window.AiStore.saveSettings({ apiKey: key }); msg("API Key를 저장했어요.", "ok"); } catch (e) { msg(e.message, "error"); }
+      if (!key) { msg("새 API Key를 붙여넣어 주세요. (지우려면 '삭제'를 눌러요)", "error"); return; }
+      try { const had = !!(await window.AiStore.getSettings()).apiKey; await window.AiStore.saveSettings({ apiKey: key }); $("ai-key").value = ""; msg(had ? "API Key를 수정했어요." : "API Key를 등록했어요.", "ok"); } catch (e) { msg(e.message, "error"); }
       await refresh();
     });
 
@@ -256,12 +306,17 @@
       await refresh();
     });
 
+    $("ai-auto").addEventListener("change", async (ev) => {
+      try { await window.AiStore.saveSettings({ autoAnalyze: ev.target.checked }); msg(ev.target.checked ? "자동 분석을 켰어요. 대화를 불러오면 바로 분석해요." : "자동 분석을 껐어요. 대화를 불러온 뒤 '지금 분석하기'로 분석해요.", "ok"); } catch (e) { msg(e.message, "error"); }
+      await refresh();
+    });
+
     $("ai-enabled").addEventListener("change", async (ev) => {
       const want = ev.target.checked;
       const cur = await window.AiStore.getSettings();
       if (want && cur.consentVersion !== window.ZetaAIConfig.consentVersion) { ev.target.checked = false; msg("먼저 위 안내를 확인하고 동의해 주세요.", "error"); return; }
       if (want && !cur.apiKey) { ev.target.checked = false; msg("먼저 API Key를 저장해 주세요.", "error"); return; }
-      try { await window.AiStore.saveSettings({ enabled: want }); msg(want ? "AI 분석을 켰어요. 다음에 대화를 불러올 때 새 메시지를 분석해요." : "AI 분석을 껐어요. 외부 AI는 호출하지 않아요.", "ok"); } catch (e) { msg(e.message, "error"); }
+      try { await window.AiStore.saveSettings({ enabled: want }); msg(want ? "AI 분석을 켰어요." : "AI 분석을 껐어요. 외부 AI는 호출하지 않아요.", "ok"); } catch (e) { msg(e.message, "error"); }
       await refresh();
     });
   }
@@ -366,13 +421,21 @@
   }
 
   // ---------- 스토리 요약 탭 ----------
+  // 분석 결과 없을 때의 자연스러운 빈 화면 (임의 예시 데이터 없음)
+  function renderEmptyGuide(panel, title, desc) {
+    panel.replaceChildren();
+    const c = el("article", "card empty-card");
+    c.append(el("h3", "empty-card-title", title), el("p", "hint-text", desc));
+    panel.append(c);
+  }
+
   function renderStoryTab() {
     const panel = $("panel-story");
     if (!panel) return;
     const real = hasAnalysis();
     if (!real) {
-      if (view.storyReal) renderStory(panel, MOCK_DATA.story); // 분석 없는 방 → 임시 화면 복귀
       view.storyReal = false;
+      renderEmptyGuide(panel, "아직 정리된 이야기가 없어요", "대화를 분석하면 줄거리와 주요 사건이 여기에 정리돼요.");
       return;
     }
     view.storyReal = true;
@@ -402,18 +465,18 @@
         list.append(li);
       }
       evCard.append(list);
-    } else evCard.append(el("p", "profile-empty", "아직 확인된 주요 사건이 없어요."));
+    } else evCard.append(el("p", "profile-empty", "아직 정리된 주요 사건이 없어요."));
     panel.append(evCard);
 
     const cur = el("article", "card current-card");
     cur.append(el("h3", "card-title", "현재 상황"));
     cur.append(el("p", "", s.currentSituation || "아직 정보가 부족해요."));
     const cev = evidenceNode(s.currentSituationEvidence);
-    if (cev) cur.append(cev); else if (s.currentSituation) cur.append(el("p", "profile-meta", "근거 메시지가 연결되지 않았어요."));
+    if (cev) cur.append(cev); else if (s.currentSituation) cur.append(el("p", "profile-meta dev-only", "근거 메시지가 연결되지 않았어요."));
     panel.append(cur);
 
     const ch = el("article", "card");
-    ch.append(el("h3", "card-title", "최근 대화에서 발생한 변화"));
+    ch.append(el("h3", "card-title", "최근 달라진 점"));
     if (s.recentChanges.length) {
       const ul = el("ul", "plain-list");
       for (const c of s.recentChanges) {
@@ -423,7 +486,7 @@
         ul.append(li);
       }
       ch.append(ul);
-    } else ch.append(el("p", "profile-empty", "최근 변화로 정리된 내용이 아직 없어요."));
+    } else ch.append(el("p", "profile-empty", "최근 달라진 점이 아직 없어요."));
     panel.append(ch);
   }
 
@@ -440,8 +503,8 @@
     if (!panel) return;
     const real = hasAnalysis();
     if (!real) {
-      if (view.relReal) renderRelations(panel, MOCK_DATA.relations);
       view.relReal = false;
+      renderEmptyGuide(panel, "아직 파악한 관계가 없어요", "대화를 분석하면 인물 사이의 관계와 방향이 여기에 그려져요.");
       return;
     }
     view.relReal = true;
@@ -465,13 +528,13 @@
     renderRelations(panel, { nodes, edges });
 
     const list = el("article", "card");
-    list.append(el("h3", "card-title", "관계 상세"));
+    list.append(el("h3", "card-title", "관계 자세히"));
     for (const r of rels) {
       const item = el("div", "rel-item");
       const head = el("div", "rel-head");
       head.append(el("strong", "", `${r.from} → ${r.to}`), el("span", `status-chip is-${toneOf(r.type) === "hostile" ? "error" : "idle"}`, r.type));
-      head.append(el("span", "count-chip", r.confidence === "high" ? "확실" : "비교적 확실"));
-      if (r.disputed) head.append(el("span", "status-chip is-warn", "충돌 있음"));
+      head.append(el("span", "count-chip dev-only", r.confidence === "high" ? "확실" : "비교적 확실"));
+      if (r.disputed) head.append(el("span", "status-chip is-warn", "엇갈린 해석 있음"));
       if (r.needsReview) head.append(reviewTag());
       item.append(head);
       if (r.description) item.append(el("p", "rel-desc", r.description));
@@ -479,7 +542,7 @@
       if (ev) item.append(ev);
       if (r.history.length) {
         const d = el("details", "evidence");
-        d.append(el("summary", "", `이전 관계 ${r.history.length}개 (변화 기록)`));
+        d.append(el("summary", "", `관계가 바뀐 기록 ${r.history.length}개`));
         const ul = el("ul", "evidence-list");
         for (const h of r.history) ul.append(el("li", "", `${h.type}${h.description ? ` — ${h.description}` : ""}`));
         d.append(ul);
@@ -487,7 +550,7 @@
       }
       if (r.conflicts.length) {
         const d = el("details", "evidence");
-        d.append(el("summary", "", `기존 분석과 충돌하는 내용 ${r.conflicts.length}건`));
+        d.append(el("summary", "", `다른 해석 ${r.conflicts.length}건`));
         const ul = el("ul", "evidence-list");
         for (const c of r.conflicts) ul.append(el("li", "", `${c.type}${c.description ? ` — ${c.description}` : ""}`));
         d.append(ul);
@@ -508,7 +571,7 @@
   function renderCharacterAnalysis(container, ch) {
     const hasAny = ch.description || ch.traits.length || ch.observedActions.length || ch.currentState || ch.conflicts.length;
     if (!hasAny) {
-      container.append(el("p", "profile-empty", "대화에서 확인된 정보가 아직 부족해요."));
+      container.append(el("p", "profile-empty", "아직 파악할 만큼 대화가 쌓이지 않았어요."));
       const ev = evidenceNode(ch.evidence, "등장한 메시지");
       if (ev) container.append(ev);
       return;
@@ -517,7 +580,7 @@
     if (ch.traits.length) {
       container.append(el("p", "profile-meta", "성격·특징"));
       const chips = el("div", "chips");
-      for (const t of ch.traits) chips.append(el("span", `chip${t.basis === "inferred" ? " chip--inferred" : ""}`, (t.basis === "inferred" ? `${t.text} · 추론` : t.text) + (t.needsReview ? " · 재검토" : "")));
+      for (const t of ch.traits) chips.append(el("span", `chip${t.basis === "inferred" ? " chip--inferred" : ""}`, (t.basis === "inferred" ? `${t.text} · 추정` : t.text) + (t.needsReview ? " · 확인 필요" : "")));
       container.append(chips);
       const ev = evidenceNode(ch.traits.flatMap((t) => t.evidence), "특징 근거");
       if (ev) container.append(ev);
@@ -539,7 +602,7 @@
       if (ev) container.append(ev);
       if (ch.stateHistory.length) {
         const d = el("details", "evidence");
-        d.append(el("summary", "", `이전 상태 ${ch.stateHistory.length}개`));
+        d.append(el("summary", "", `이전 상태 ${ch.stateHistory.length}개 보기`));
         const ul = el("ul", "evidence-list");
         for (const h of ch.stateHistory.slice().reverse()) ul.append(el("li", "", h.text));
         d.append(ul);
@@ -548,7 +611,7 @@
     }
     if (ch.conflicts.length) {
       const d = el("details", "evidence");
-      d.append(el("summary", "", `기존 분석과 충돌하는 관찰 ${ch.conflicts.length}건`));
+      d.append(el("summary", "", `다른 해석 ${ch.conflicts.length}건`));
       const ul = el("ul", "evidence-list");
       for (const c of ch.conflicts) ul.append(el("li", "", c.text));
       d.append(ul);
@@ -570,18 +633,18 @@
     const chars = view.analysis?.characters || [];
     const extra = chars.filter((c) => !recs.some((r) => r.id === c.id || nameKey(r.name) === nameKey(c.name)));
     if (!extra.length) return;
-    panel.append(el("p", "field-label extra-label", "대화에서 확인된 그 밖의 인물"));
+    panel.append(el("p", "field-label extra-label", "그 밖에 대화에 나온 인물"));
     for (const ch of extra) {
       const card = el("article", "card char-card");
       const head = el("div", "char-head");
       head.append(avatarWithImage(ch.name, userImageFor(ch.name, ch.isUser)));
       const titles = el("div", "char-titles");
       titles.append(el("h3", "char-name", ch.name));
-      titles.append(el("span", "status-chip is-idle", ch.isUser ? "나(사용자)" : "프로필 없음"));
+      titles.append(el("span", "count-chip role-chip", ch.isUser ? "나(사용자)" : "프로필 없음"));
       head.append(titles);
       card.append(head);
       const sec = el("section", "profile-section profile-analysis");
-      sec.append(el("p", "field-label", "대화 기반 분석"));
+      sec.append(el("p", "field-label", "AI가 파악한 모습"));
       renderCharacterAnalysis(sec, ch);
       card.append(sec);
       panel.append(card);
@@ -593,7 +656,7 @@
     service = buildService();
     window.ZetaAnalysis = {
       onConversationLoaded, refresh, needsFullScan, requestFullScan,
-      hasAnalysis, fillCharacterAnalysis, appendExtraCards,
+      hasAnalysis, hasData, renderStats, fillCharacterAnalysis, appendExtraCards,
       _view: view, _service: service,
     };
     await setupSettings();

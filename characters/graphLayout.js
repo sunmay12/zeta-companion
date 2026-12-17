@@ -317,7 +317,7 @@
     return {
       width: Math.ceil(Math.max(W, right)), height: Math.ceil(bottom + MARGIN), overlaps, attempts,
       nodes: nodes.map((n) => ({ id: n.id, label: n.label, x: n.x, y: n.y, r: n.r, lines: n.lines })),
-      edges: edges.map((e) => ({ index: e.index, from: e.a.id, to: e.b.id, tone: e.tone, path: e.path, curved: e.curved, pts: e.pts, label: e.label })),
+      edges: edges.map((e) => ({ index: e.index, from: e.a.id, to: e.b.id, tone: e.tone, reversed: e.a.index > e.b.index, path: e.path, curved: e.curved, pts: e.pts, label: e.label })),
     };
   }
 

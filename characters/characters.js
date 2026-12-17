@@ -589,7 +589,10 @@
   function reportToHeader(run) {
     const s = summaryOf();
     const kind = s.kind === "ok" ? "ok" : s.kind === "error" || s.kind === "warn" ? "error" : "";
-    setStatus(`메시지 ${run.conversationSize}개를 불러왔어요. 등장인물 프로필: ${s.label}${s.detail ? ` (${s.detail})` : ""}`, kind);
+    const tail = s.kind === "ok" ? " 인물 프로필도 가져왔어요."
+      : s.kind === "warn" ? " 일부 인물 프로필은 가져오지 못했어요."
+      : s.kind === "error" ? " 인물 프로필은 가져오지 못했어요." : "";
+    setStatus(`대화 ${run.conversationSize}개를 불러왔어요.${tail}`, kind);
   }
 
   // ---------- 화면 ----------
@@ -616,8 +619,28 @@
     return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
+  // 긴 설명: 일정 길이 넘으면 접어 두고 '더 보기'
+  function longText(text) {
+    const wrap = el("div", "desc-wrap");
+    const p = el("p", "profile-desc", text);
+    wrap.append(p);
+    if (text.length > 140 || text.split("\n").length > 4) {
+      p.classList.add("is-clamped");
+      const more = el("button", "link-btn", "더 보기");
+      more.type = "button";
+      more.setAttribute("aria-expanded", "false");
+      more.addEventListener("click", () => {
+        const open = p.classList.toggle("is-clamped") === false;
+        more.textContent = open ? "접기" : "더 보기";
+        more.setAttribute("aria-expanded", String(open));
+      });
+      wrap.append(more);
+    }
+    return wrap;
+  }
+
   function characterCard(rec, run) {
-    const card = el("article", "card char-card");
+    const card = el("article", `card char-card${rec.isUser ? " is-user" : ""}`);
     card.dataset.charId = rec.id;
 
     const head = el("div", "char-head");
@@ -628,70 +651,65 @@
     const noProfile = rec.profileStatus === "unavailable" && !rec.originalProfile;
     const unknownProfile = rec.profileStatus === "unknown" && !rec.originalProfile;
     const active = run && !run.finished && run.current === rec.name;
-    // 6상태: 성공 / 없음(확인됨) / 못 찾음 / 접근 실패 / 추출 실패 / 대기 — '없음'과 '실패'는 섞지 않음
-    const state = rec.collection?.state || (status === "ok" ? "SUCCESS" : status === "failed" ? "PENDING" : "PENDING");
-    const STATE_UI = {
-      SUCCESS: ["프로필 수집 완료", "ok"],
-      NOT_AVAILABLE: ["프로필 없음", "support"],
-      NOT_FOUND: ["프로필 버튼 확인 필요", "error"],
-      ACCESS_FAILED: ["프로필 접근 실패", "error"],
-      EXTRACTION_FAILED: ["프로필 내용 추출 실패", "error"],
-      PENDING: ["프로필 수집 대기", "idle"],
-    };
-    let [chipText, chipKind] = STATE_UI[state] || STATE_UI.PENDING;
+    // 내부 상태(6상태)는 그대로 유지, 화면엔 사용자에게 의미 있는 것만: 못 가져옴·조연·진행 중
+    const state = rec.collection?.state || "PENDING";
     const failedState = state === "NOT_FOUND" || state === "ACCESS_FAILED" || state === "EXTRACTION_FAILED";
-    if (noProfile) { chipText = "조연 · 프로필 미제공"; chipKind = "support"; }
-    else if (unknownProfile) { chipText = "프로필 확인 안 됨"; chipKind = "idle"; }
-    if (active) { chipText = "수집 중"; chipKind = "busy"; }
+    let chipText = "프로필 수집 완료", chipKind = "ok", showChip = false; // 정상은 칩 숨김(개발자 정보에만)
+    if (state === "NOT_AVAILABLE") { chipText = rec.isUser ? "선택된 프로필 없음" : "프로필 없음"; chipKind = "support"; showChip = !rec.isUser; }
+    else if (failedState) { chipText = "프로필을 못 가져왔어요"; chipKind = "error"; showChip = true; }
+    else if (state === "PENDING") { chipText = "프로필 대기 중"; chipKind = "idle"; showChip = false; }
+    if (noProfile) { chipText = "조연"; chipKind = "support"; showChip = true; }
+    else if (unknownProfile) { chipText = "프로필 확인 필요"; chipKind = "idle"; showChip = true; }
+    if (active) { chipText = "불러오는 중"; chipKind = "busy"; showChip = true; }
     const chipRow = el("div", "chip-row");
-    if (rec.isUser) chipRow.append(el("span", "count-chip", "나(사용자)"));
-    chipRow.append(el("span", `status-chip is-${chipKind}`, chipText));
+    if (rec.isUser) chipRow.append(el("span", "count-chip role-chip", "나(사용자)"));
+    chipRow.append(el("span", `status-chip is-${chipKind}${showChip ? "" : " dev-only"}`, chipText));
     if (rec.messageCount > 0) chipRow.append(el("span", "count-chip", `대사 ${rec.messageCount}회`));
     titles.append(chipRow);
     head.append(titles);
     card.append(head);
 
-    // --- 제타 기본 설정 (원문) ---
+    // --- 기본 프로필 (제타에 적힌 설정) ---
     const original = el("section", "profile-section profile-original");
-    const label = el("p", "field-label");
-    label.append("제타 기본 설정 ", el("span", "tag-mini", "원문"));
-    original.append(label);
+    original.append(el("p", "field-label", "기본 프로필"));
     if (rec.originalProfile?.description) {
-      original.append(el("p", "profile-desc", rec.originalProfile.description));
+      original.append(longText(rec.originalProfile.description));
       const when = formatWhen(rec.originalProfile.extractedAt);
-      if (when) original.append(el("p", "profile-meta", `수집: ${when}`));
+      if (when) original.append(el("p", "profile-meta dev-only", `수집: ${when}`));
     } else {
       original.append(el("p", "profile-empty",
-        noProfile ? "제타에서 제공하는 기본 프로필이 없어요."
-        : unknownProfile ? "어느 프로필인지 확실하지 않아서 수집하지 않았어요. (프로필 이미지의 이름이 달라요)"
-        : state === "NOT_AVAILABLE" ? (rec.isUser ? "제타에서 선택된 추천 대화 프로필이 없어요." : "이 등장인물은 프로필을 제공하지 않는 것으로 확인됐어요.")
-        : failedState ? "아직 가져오지 못했어요. '다시 수집'으로 다른 대화 위치에서 다시 시도할 수 있어요."
-        : "아직 수집하지 않았어요."));
+        noProfile ? "제타에 등록된 기본 프로필이 없는 인물이에요."
+        : unknownProfile ? "어떤 프로필인지 확실하지 않아 가져오지 않았어요."
+        : state === "NOT_AVAILABLE" ? (rec.isUser ? "제타에서 고른 대화 프로필이 없어요." : "제타에 등록된 기본 프로필이 없는 인물이에요.")
+        : failedState ? "아직 가져오지 못했어요. 위의 '프로필 다시 가져오기'로 다시 시도해 보세요."
+        : "아직 가져오지 않았어요."));
     }
     const shownErr = rec.collection?.refreshError || (failedState ? rec.collection?.error : null);
     if (shownErr) {
-      original.append(el("p", "profile-error", `${rec.originalProfile ? "최근 갱신 실패(이전 정보는 그대로): " : ""}${shownErr.message}`));
+      if (rec.originalProfile) original.append(el("p", "profile-error", "최근 갱신에 실패했어요. 이전 정보는 그대로예요."));
+      original.append(el("p", "profile-error dev-only", shownErr.message));
     }
     card.append(original);
 
-    // --- 대화 기반 분석 (원문과 분리, 다음 단계에서 채움) ---
+    // --- AI가 파악한 모습 (기본 프로필과 분리하되 같은 카드 안에서 이어서 표시) ---
     const analysis = el("section", "profile-section profile-analysis");
-    analysis.append(el("p", "field-label", "대화 기반 분석"));
-    const a = rec.conversationAnalysis || {};
-    const hasAnalysis = ["traits", "observedActions", "currentState", "evidence"].some((k) => a[k]?.length);
-    if (hasAnalysis) {
-      for (const [key, title] of [["traits", "성격·특징"], ["observedActions", "관찰된 행동"], ["currentState", "현재 상태"], ["evidence", "근거"]]) {
-        if (!a[key]?.length) continue;
-        analysis.append(el("p", "profile-meta", title));
-        const chips = el("div", "chips");
-        for (const t of a[key]) chips.append(el("span", "chip", String(t)));
-        analysis.append(chips);
+    analysis.append(el("p", "field-label", "AI가 파악한 모습"));
+    const filled = window.ZetaAnalysis ? window.ZetaAnalysis.fillCharacterAnalysis(analysis, rec) : false;
+    if (!filled) {
+      const a = rec.conversationAnalysis || {};
+      const hasAnalysis = ["traits", "observedActions", "currentState"].some((k) => a[k]?.length);
+      if (hasAnalysis) {
+        for (const [key, title] of [["traits", "성격·특징"], ["observedActions", "주요 행동"], ["currentState", "현재 상태"]]) {
+          if (!a[key]?.length) continue;
+          analysis.append(el("p", "profile-meta", title));
+          const chips = el("div", "chips");
+          for (const t of a[key]) chips.append(el("span", "chip", String(t)));
+          analysis.append(chips);
+        }
+      } else {
+        analysis.append(el("p", "profile-empty", "대화를 AI로 분석하면 성격과 행동이 여기에 정리돼요."));
       }
-    } else {
-      analysis.append(el("p", "profile-empty", "아직 분석된 정보가 없어요."));
     }
-    // 4단계: AI 분석 있으면 이 영역 채움 (analysisUi.js), 없으면 위 문구 유지
-    if (window.ZetaAnalysis) window.ZetaAnalysis.fillCharacterAnalysis(analysis, rec);
     card.append(analysis);
     return card;
   }
@@ -718,7 +736,7 @@
     view.realMode = real;
 
     if (!real) {
-      if (wasReal) renderCharacters(panel, MOCK_DATA.characters); // 실제 데이터 없는 방 → 임시 화면 복귀
+      if (wasReal) panel.replaceChildren(); // 실제 데이터 없는 방 → 비움 (시작 안내는 sidepanel이 표시)
       updateNotice();
       return;
     }
@@ -727,11 +745,19 @@
     const run = view.run;
     const s = summaryOf();
 
-    // 상태줄 + 버튼
+    // 상태줄 + 버튼: 사용자에겐 인물 수 / 진행 중 / 문제 있을 때만 알림. 상세 상태는 개발자 정보
     const bar = el("div", "collect-bar");
     const left = el("div", "collect-status");
-    left.append(el("span", `status-chip is-${s.kind}`, s.label));
-    if (s.detail) left.append(el("span", "collect-detail", s.detail));
+    const total = (room?.order?.length || 0);
+    left.append(el("span", "collect-count", total ? `등장인물 ${total}명` : "등장인물"));
+    const noisy = s.kind === "busy" || s.kind === "warn" || s.kind === "error";
+    const friendly = s.kind === "busy" ? { label: "프로필 불러오는 중", kind: "busy" }
+      : s.kind === "warn" ? { label: "일부 프로필 못 가져옴", kind: "warn" }
+      : s.kind === "error" ? { label: "프로필 못 가져옴", kind: "error" } : null;
+    if (friendly) left.append(el("span", `status-chip is-${friendly.kind}`, friendly.label));
+    if (s.kind === "busy" && s.detail) left.append(el("span", "collect-detail", s.detail));
+    left.append(el("span", `status-chip is-${s.kind} dev-only`, s.label));
+    if (s.detail && !noisy) left.append(el("span", "collect-detail dev-only", s.detail));
     bar.append(left);
     const actions = el("div", "collect-actions");
     if (isBusy()) {
@@ -741,7 +767,7 @@
       stop.addEventListener("click", abort);
       actions.append(stop);
     } else {
-      const again = el("button", "btn btn-ghost btn-small", "다시 수집");
+      const again = el("button", "btn btn-ghost btn-small", "프로필 다시 가져오기");
       again.type = "button";
       again.addEventListener("click", () => recollect(again));
       actions.append(again);
@@ -750,10 +776,10 @@
     panel.append(bar);
 
     // 알림들
-    if (view.storageError) panel.append(el("div", "collect-note is-error", `저장소 오류: ${view.storageError}`));
+    if (view.storageError) panel.append(el("div", "collect-note is-error", `저장된 정보를 읽지 못했어요. (${view.storageError})`));
     if (run?.fatal) {
       const note = el("div", "collect-note is-error", run.fatal.message);
-      if (run.fatal.detail?.titles?.length) note.append(el("span", "collect-note-detail", ` (열려 있는 제목: ${run.fatal.detail.titles.join(", ")})`));
+      if (run.fatal.detail?.titles?.length) note.append(el("span", "collect-note-detail dev-only", ` (열려 있는 제목: ${run.fatal.detail.titles.join(", ")})`));
       panel.append(note);
     }
     if (run?.message && !run.fatal) panel.append(el("div", "collect-note", run.message));
@@ -771,7 +797,11 @@
     if (window.ZetaAnalysis) window.ZetaAnalysis.appendExtraCards(panel, userRec ? [...recs, userRec] : recs);
 
     // 이름 모르는 말풍선은 인물화 불가 → 개수만 안내
-    if (view.unnamed > 0) panel.append(el("div", "collect-note", `이름을 알 수 없는 말풍선 ${view.unnamed}개는 등장인물에 넣지 않았어요.`));
+    if (view.unnamed > 0) panel.append(el("div", "collect-note", `이름이 보이지 않는 말풍선 ${view.unnamed}개는 인물 목록에 넣지 않았어요.`));
+    // 상단 인물 수 = 실제 표시된 카드 수 (주인공·그 밖의 인물 포함, 메인 '등장인물' 현황과 동일)
+    const cnt = panel.querySelector(".collect-count");
+    const shown = panel.querySelectorAll(".char-card").length;
+    if (cnt && shown) cnt.textContent = `등장인물 ${shown}명`;
     updateNotice();
   }
 

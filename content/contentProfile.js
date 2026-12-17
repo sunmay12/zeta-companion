@@ -8,13 +8,11 @@
   const Z = (globalThis.ZetaContent = globalThis.ZetaContent || {});
   const { SELECTORS, blockOf, collectRoots, extractParagraphs, fail, isHiddenSlide, isVisible, queryAll, readSpeaker } = Z;
 
-  // =====================================================================
   // 3단계: 캐릭터 프로필(기본 설정) 수집
   // 흐름(사이드 패널 지휘): state(열린 패널 확인) → open(아바타 클릭) → read(이름·설명, 더보기 펼침) → close
-  // ⚠ 실제 제타 미확인 가정은 UNVERIFIED 표시
+  // 실제 제타 미확인 가정은 UNVERIFIED 표시
   //   - 프로필 팝업이 열리는 프레임(본문/채팅 iframe) → 모든 프레임에서 탐색 (가정 안 함)
   //   - 닫는 법 → 라벨 있는 닫기 버튼 → Escape 순 시도, 닫힘 미확인 시 즉시 중단
-  // =====================================================================
   const MSG_PROFILE = {
     state: "zeta-companion/profile-state",
     open: "zeta-companion/profile-open",
