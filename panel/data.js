@@ -16,9 +16,9 @@ const MOCK_DATA = {
       relationToUser: "단서를 제공하는 조력자",
     },
     {
-      name: "김민이",
+      name: "김민서",
       role: "이야기의 주인공 (사용자)",
-      traits: ["즉흥적", "호기심 많음", "말수가 적음"],
+      traits: ["호기심 많음", "관찰력이 뛰어남"],
       relationToUser: "본인",
     },
   ],

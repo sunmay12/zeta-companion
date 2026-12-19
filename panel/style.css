@@ -379,8 +379,8 @@ body:not(.dev-mode) .dev-only {
   font-weight: 700;
   font-size: 13px;
   color: #fff;
-  background: linear-gradient(135deg, #8b6cff, #5b8cff);
-  transition: opacity 0.15s;
+  background: #6847D9;
+  transition: background 0.15s;
 }
 
 .btn:hover {
@@ -1490,4 +1490,212 @@ details.evidence>summary {
 
 .hero .source-status:empty {
   display: none;
+}
+
+/* 관계도: 보기 전환·확대/이동·선택 강조 */
+.graph-wrap {
+  overflow: visible;
+}
+
+.graph-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.graph-tools {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.tool-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  min-width: 32px;
+  height: 30px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.tool-fit {
+  font-size: 12px;
+  padding: 0 9px;
+}
+
+.tool-btn:focus-visible {
+  outline: 2px solid var(--accent, #6c5ce7);
+  outline-offset: 1px;
+}
+
+.graph-view {
+  position: relative;
+  min-height: 340px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg, transparent);
+  border: 1px solid var(--border);
+  touch-action: none;
+}
+
+.graph-view .graph {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.graph-view .graph:active {
+  cursor: grabbing;
+}
+
+.graph .node {
+  cursor: pointer;
+  transition: opacity .15s;
+}
+
+.graph .node:focus-visible .node-circle {
+  stroke-width: 3;
+}
+
+.graph .node.is-center .node-circle {
+  stroke-width: 3;
+}
+
+.graph .node.is-selected .node-circle {
+  stroke-width: 4;
+  filter: drop-shadow(0 0 4px var(--accent, #6c5ce7));
+}
+
+.graph .node.is-dim {
+  opacity: 0.18;
+}
+
+.graph .edge {
+  transition: opacity .15s;
+}
+
+.graph .edge.is-dim {
+  opacity: 0.1;
+}
+
+.graph .edge.is-hl .edge-line {
+  stroke-width: 3;
+  opacity: 1;
+}
+
+.graph .edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.graph .edge-label-group {
+  transition: opacity .15s;
+  pointer-events: none;
+}
+
+.graph .edge-label-group.is-dim {
+  opacity: 0.15;
+}
+
+.graph .edge-label-group.is-show,
+.graph .edge-label-group.is-pinned,
+.graph .edge-label-group.is-hover {
+  opacity: 1 !important;
+}
+
+.graph-info {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.graph-info-empty {
+  margin: 2px 4px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.graph-info-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.graph-info-head strong {
+  font-size: 14px;
+}
+
+.link-btn {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  text-decoration: underline;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.graph-info-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.graph-info-list li {
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+}
+
+.graph-info-list li:first-child {
+  border-top: 0;
+}
+
+.gi-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.gi-who {
+  font-weight: 600;
+}
+
+.gi-type {
+  color: var(--text-dim);
+}
+
+.gi-desc {
+  margin: 2px 0 0 14px;
+  font-size: 12px;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 스크롤바 생겼다 사라져도 그래프 폭이 안 변하게 */
+html {
+  scrollbar-gutter: stable;
 }

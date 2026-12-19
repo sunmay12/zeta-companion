@@ -524,8 +524,9 @@
       const image = userImageFor(n, true) || view.charImages.get(nameKey(n)); // 주인공 → 일반 인물 순 (없으면 이름만)
       return image ? { id: nameKey(n), label: n, image } : { id: nameKey(n), label: n };
     });
-    const edges = rels.map((r) => ({ from: nameKey(r.from), to: nameKey(r.to), label: r.type, tone: toneOf(r.type) }));
-    renderRelations(panel, { nodes, edges });
+    const edges = rels.map((r) => ({ from: nameKey(r.from), to: nameKey(r.to), label: r.type, tone: toneOf(r.type), desc: r.description || "" }));
+    const centerId = view.userProfile?.name ? nameKey(view.userProfile.name) : null; // 주인공
+    renderRelations(panel, { nodes, edges, centerId });
 
     const list = el("article", "card");
     list.append(el("h3", "card-title", "관계 자세히"));

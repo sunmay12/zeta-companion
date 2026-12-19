@@ -1,5 +1,6 @@
 // graphLayout.js — 인물 관계도 배치 계산 전용 순수 로직 (DOM 무관 → Node 테스트 가능)
 // 입력 nodes(id,label)·edges(from,to,label,tone) → 출력 노드 위치·반지름, 선 경로, 라벨 상자·줄바꿈
+// opts.mode: (없음)=기존 힘 기반 / "all"=전체 관계도(힘 기반 + 교차 줄이기)
 // 렌더(SVG)는 sidepanel.js renderRelations(). 원칙: 글자·내용 안 자름(라벨 줄바꿈·노드 확대) / 힘 기반 배치 / 겹치면 간격 넓혀 재배치, 남는 겹침은 overlaps
 
 (function (root) {
@@ -90,6 +91,8 @@
   function layoutGraph(input, opts = {}) {
     const measure = opts.measure || estimateWidth;
     let W = opts.width || 340;
+    const mode = opts.mode === "all" ? opts.mode : "legacy";
+    if (mode === "all") W = Math.min(720, W + Math.max(0, (input.nodes || []).length - 8) * 26); // 인물 많으면 가로도 넓게
 
     // ----- 인물 -----
     const nodes = input.nodes.map((n, i) => ({ id: n.id, label: String(n.label ?? n.id), index: i, ...nodeBox(String(n.label ?? n.id), measure), x: 0, y: 0, deg: 0 }));
@@ -199,6 +202,60 @@
       }
     }
 
+    // ----- 교차 줄이기 (관계 쌍 기준 직선 근사) -----
+    const pairs = groupList.map((g) => [g.lo, g.hi]);
+    const segX = (p, q, r, t) => { // 선분 pq, rt 진짜 교차
+      const o = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      return o(p, q, r) * o(p, q, t) < 0 && o(r, t, p) * o(r, t, q) < 0;
+    };
+    function objective() { // 교차 + 노드 관통 + 길이
+      let c = 0, h = 0, len = 0;
+      for (let i = 0; i < pairs.length; i++) {
+        const [a, b] = pairs[i];
+        len += Math.hypot(a.x - b.x, a.y - b.y);
+        for (let j = i + 1; j < pairs.length; j++) {
+          const [u, v] = pairs[j];
+          if (a === u || a === v || b === u || b === v) continue;
+          if (segX(a, b, u, v)) c += 1;
+        }
+        const vx = b.x - a.x, vy = b.y - a.y, l2 = vx * vx + vy * vy || 0.01;
+        for (const n of nodes) {
+          if (n === a || n === b) continue;
+          const t = Math.max(0, Math.min(1, ((n.x - a.x) * vx + (n.y - a.y) * vy) / l2));
+          if (Math.hypot(n.x - (a.x + vx * t), n.y - (a.y + vy * t)) < n.r + 8) h += 1;
+        }
+      }
+      return c * 10 + h * 14 + len * 0.002;
+    }
+    const spacedOk = (n) => nodes.every((m) => m === n || Math.hypot(m.x - n.x, m.y - n.y) >= m.r + n.r + NODE_GAP * 0.6);
+    let seed = 20240607;
+    const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    // 같은 묶음(링) 안에서 자리 맞바꾸기 → 목적함수 낮아지면 채택 (결정적 난수)
+    function swapSearch(groups, iters) {
+      iters = Math.round(iters * Math.min(1, 110 / Math.max(1, pairs.length))); // 관계 많으면 횟수 줄여 시간 제한
+      const movable = groups.filter((g) => g.length > 1);
+      if (!movable.length || pairs.length < 2) return;
+      let cur = objective(), best = cur;
+      let snap = nodes.map((n) => [n.x, n.y]);
+      for (let it = 0; it < iters && best > 0; it++) {
+        const T = 8 * (1 - it / iters); // 초반엔 조금 나빠지는 교환도 허용 (지역 최적 탈출), 점점 엄격하게
+        const g = movable[Math.floor(rnd() * movable.length)];
+        const i = Math.floor(rnd() * g.length); let j = Math.floor(rnd() * g.length);
+        if (i === j) continue;
+        const a = g[i], b = g[j];
+        [a.x, b.x] = [b.x, a.x]; [a.y, b.y] = [b.y, a.y];
+        if (spacedOk(a) && spacedOk(b)) {
+          const v = objective();
+          if (v < cur - 1e-9 || (T > 0.5 && rnd() < Math.exp((cur - v) / T))) {
+            cur = v;
+            if (v < best - 1e-9) { best = v; snap = nodes.map((n) => [n.x, n.y]); }
+            continue;
+          }
+        }
+        [a.x, b.x] = [b.x, a.x]; [a.y, b.y] = [b.y, a.y]; // 되돌리기
+      }
+      nodes.forEach((n, k) => { n.x = snap[k][0]; n.y = snap[k][1]; }); // 가장 좋았던 배치로 복원
+    }
     // ----- 연결선 경로(노드 원 가장자리에서 시작) -----
     function geomOf(e, a, b, curve) { // a,b: 그룹 기준 방향 (작은 번호 → 큰 번호)
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
@@ -282,8 +339,10 @@
     // ----- 실행: 겹치면 간격을 넓혀 다시 (가장 좋은 시도를 고름) -----
     // hard = 라벨-라벨/라벨-노드/선-노드 겹침(필수 해결), soft = 라벨이 다른 선 가림(초반 몇 번만 간격 확대로 시도)
     let spread = 1, overlaps = 0, attempts = 0;
-    relax(260, spread);
     let best = null;
+    {
+    relax(260, spread);
+    if (mode === "all") swapSearch([nodes], 2500);
     for (let attempt = 0; attempt < 10; attempt++) {
       const minY = Math.min(...nodes.map((n) => n.y - n.r));
       for (const n of nodes) n.y += MARGIN + 8 - minY; // 위쪽 여백 확보
@@ -297,6 +356,7 @@
       spread += 0.18;
       if (attempt >= 4) W += 40; // 세로 확장으로도 안 되면 가로 폭 조금씩 허용 (최대 약 +240)
       relax(160, spread);
+      if (mode === "all") swapSearch([nodes], 1500);
     }
     if (best && best.score < Infinity && (best.pos.some(([x, y], i) => x !== nodes[i].x || y !== nodes[i].y) || best.W !== W)) {
       nodes.forEach((n, i) => { n.x = best.pos[i][0]; n.y = best.pos[i][1]; });
@@ -305,6 +365,7 @@
       placeLabels();
     }
     overlaps = best ? best.hard : 0;
+    }
 
     // ----- 마무리: 경로 문자열, 전체 크기 -----
     let bottom = 0, right = W;
@@ -315,8 +376,8 @@
       bottom = Math.max(bottom, e.label.rc.b);
     }
     return {
-      width: Math.ceil(Math.max(W, right)), height: Math.ceil(bottom + MARGIN), overlaps, attempts,
-      nodes: nodes.map((n) => ({ id: n.id, label: n.label, x: n.x, y: n.y, r: n.r, lines: n.lines })),
+      width: Math.ceil(Math.max(W, right)), height: Math.ceil(bottom + MARGIN), overlaps, attempts, mode, centerId: null,
+      nodes: nodes.map((n) => ({ id: n.id, label: n.label, x: n.x, y: n.y, r: n.r, lines: n.lines, deg: n.deg })),
       edges: edges.map((e) => ({ index: e.index, from: e.a.id, to: e.b.id, tone: e.tone, reversed: e.a.index > e.b.index, path: e.path, curved: e.curved, pts: e.pts, label: e.label })),
     };
   }

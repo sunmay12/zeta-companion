@@ -4,7 +4,6 @@
 //   zc:conv:<roomId>      → 방별 대화 원문(분석 여부 표시 포함)
 //   zc:analysis:<roomId>  → 방별 누적 분석 결과
 //   (기존) zc:room:<roomId> → 캐릭터 프로필 수집 데이터 (storage.js)
-//
 
 (function (root) {
   "use strict";

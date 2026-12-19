@@ -1,5 +1,5 @@
 // modelAdapter.js — AI 모델 공통 인터페이스 + Provider 등록소
-//   analysisService.js -> ModelAdapter.create(config) -> (GeminiProvider | 추후 Provider)
+// analysisService.js -> ModelAdapter.create(config) -> (GeminiProvider | 추후 Provider)
 // 새 모델: ModelProvider 상속 클래스 → ModelAdapter.register("이름", 팩토리) → aiConfig.js provider 값 변경 (추출/저장/UI 수정 불필요)
 
 (function (root) {
