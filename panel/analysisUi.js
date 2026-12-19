@@ -172,6 +172,7 @@
       else if (st.state === "setup") { chip = "설정 필요"; kind = "idle"; text = `${SETUP_TEXT[st.reason]}${pend}`; actions.push(["설정 열기", openSettings]); }
       else if (st.state === "failed") { chip = "분석 실패"; kind = "error"; text = `분석을 마치지 못했어요.${pend} 이미 분석한 내용은 그대로이고, 이어서 분석할 수 있어요.`; tech = st.error?.message || "알 수 없는 오류"; actions.push(["이어서 분석", runNow]); }
       else if (st.state === "new-messages") { chip = "새 대화"; kind = "warn"; text = `${st.mode === "initial" ? "아직 분석하지 않은 대화가 있어요." : `새 대화 ${st.pending}개를 분석할 수 있어요.`}`; actions.push(["지금 분석하기", runNow]); }
+      else if (st.state === "collection-incomplete") { chip = "수집 미완료"; kind = "warn"; text = "대화를 처음부터 끝까지 확인하지 못해서 분석하지 않았어요. 전체 수집이 끝나면 분석해요."; }
       else if (st.state === "done") { chip = "분석 완료"; kind = "ok"; text = "최신 대화까지 분석했어요."; }
       if (st.counts?.failed && st.state !== "analyzing") actions.push(["실패한 부분 다시 분석", retryFailed]);
       if (st.hasAnalysis && st.state !== "analyzing") actions.push(["분석 초기화", resetAnalysis, true]);
@@ -398,7 +399,7 @@
       view.error = err?.message || "분석 중 오류가 났어요.";
     }
     await refresh();
-    mirrorToProfiles(roomId).catch(() => {}); // 기존 conversationAnalysis 구조와 호환되게 요약 복사 (실패 무시)
+    mirrorToProfiles(roomId).catch(() => { }); // 기존 conversationAnalysis 구조와 호환되게 요약 복사 (실패 무시)
   }
 
   // 3단계 캐릭터 레코드의 conversationAnalysis(AI 영역)에 요약 복사. originalProfile은 안 건드림

@@ -33,8 +33,8 @@
       maxMessagesPerChunk: 60,
       maxChunksPerRun: 12, // 한 실행 최대 요청 수 (무료 한도 보호), 나머지는 다음 분석에서
       maxRetries: 2, // 서버/네트워크 오류만 재시도
-      retryBaseMs: 1500,
-      requestGapMs: 800, // 연속 요청 간격
+      retryBaseMs: 10000,
+      requestGapMs: 1500, // 연속 요청 간격
       previousContextMaxChars: 12000, // 이전 분석 결과 프롬프트 삽입 상한
       maxProfileChars: 400, // 제타 기본 설정 참고용 삽입 시 인물당 상한
     }),

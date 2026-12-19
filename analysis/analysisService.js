@@ -25,6 +25,10 @@
     const loadConv = async (roomId) => core.migrateConversation(await store.loadConversation(roomId, area));
     const loadAnalysis = async (roomId) => core.migrateAnalysis(await store.loadAnalysis(roomId, area));
 
+    // 수집 완료 확인된 대화만 분석: 최초 전체 수집 검증 통과(initialCollectionCompleted) + 마지막 수집이 미완료로 표시되지 않음
+    // 메시지 개수로 판단 금지 (부분 수집도 개수는 있음)
+    const collectionGate = (conv) => (conv && conv.sync?.initialCollectionCompleted === true && conv.sync?.lastCollectionComplete !== false ? null : "COLLECTION_INCOMPLETE");
+
     // 분석 실행 가능 여부 (불가 시 이유 반환)
     function gate(settings) {
       if (!settings.enabled) return "DISABLED";
@@ -51,6 +55,7 @@
       };
       if (running.has(roomId)) return { ...base, state: "analyzing", progress: progress.get(roomId) || null };
       if (!conv) return { ...base, state: "empty" };
+      if (collectionGate(conv)) return { ...base, state: "collection-incomplete" }; // 수집 미완료 → 분석 안 함
       const g = gate(settings);
       if (g) return { ...base, state: "setup", reason: g };
       if (st?.status === "failed" && pending > 0) return { ...base, state: "failed", error: st.lastError };
@@ -139,6 +144,7 @@
         if (g) return { skipped: g };
         let conv = await loadConv(roomId);
         if (!conv) return { skipped: "NO_CONVERSATION" };
+        if (collectionGate(conv)) return { skipped: "COLLECTION_INCOMPLETE" }; // Gemini 호출 전 차단 (자동·수동 공통)
         analysis = (await loadAnalysis(roomId)) || core.emptyAnalysis(roomId);
         const pending = core.pendingMessages(conv);
         if (!pending.length) {
@@ -268,6 +274,8 @@
     // ---------- 대화를 불러온 뒤 ----------
     // 항상 대화 저장·비교, 분석 허용 시에만 AI 호출
     async function onConversationLoaded(roomId, { title, messages, collection }) {
+      // 전체 수집이 미완료로 끝난 결과는 저장·분석 모두 하지 않음 (기존 완료 데이터 보존)
+      if (collection && collection.complete !== true) return { skipped: "COLLECTION_INCOMPLETE" };
       const { stats } = await ingest(roomId, { title, messages, collection });
       const settings = await store.getSettings(area);
       const g = gate(settings);

@@ -444,6 +444,7 @@
   async function collect(conversation, { force = false } = {}) {
     if (isBusy()) return;
     const meta = conversation?.meta || {};
+    if (meta.fullCollect && meta.fullCollect.complete !== true) return; // 수집 미완료 → 프로필 수집 안 함
     const roomId = ZetaStore.roomIdFromUrl(meta.tabUrl);
     // all: 대화에 나온 전 인물(프로필 없는 조연 포함) / linked: 그중 프로필 자동 수집 대상
     const { all, linked, unnamed } = ZetaStore.deriveCandidates(conversation?.messages);

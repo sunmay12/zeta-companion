@@ -451,7 +451,7 @@ function setupTabs() {
 const MSG_EXTRACT = "zeta-companion/extract-messages";
 // 폴백 content script 주입 파일 목록. manifest.json content_scripts js와 같은 순서
 // (sidepanel.js·characters.js 두 곳 사용 — 추가/삭제 시 manifest와 함께 수정)
-const CONTENT_SCRIPT_FILES = ["content/contentDom.js", "content/contentExtract.js", "content/contentProfile.js", "content/contentScroll.js", "content/content.js"];
+const CONTENT_SCRIPT_FILES = ["storage/collectStore.js", "content/contentDom.js", "content/contentExtract.js", "content/contentProfile.js", "content/contentScroll.js", "content/contentJob.js", "content/content.js"];
 const ZETA_ORIGIN = "https://zeta-ai.io";
 const TYPE_LABEL = { user: "사용자", narration: "나레이션", character: "등장인물" };
 
@@ -804,6 +804,7 @@ const MSG_COLLECT = {
   start: "zeta-companion/collect-start",
   status: "zeta-companion/collect-status",
   cancel: "zeta-companion/collect-cancel",
+  pause: "zeta-companion/collect-pause",
 };
 const COLLECT_REASON = {
   TOP_NOT_REACHED: "맨 위까지 올라가지 못했어요",
@@ -821,6 +822,11 @@ const COLLECT_REASON = {
   ROW_ID_MISMATCH: "메시지를 정확히 구분하지 못했어요",
   ORDER_UNCERTAIN: "일부 메시지의 순서를 확정하지 못했어요",
   CANCELLED: "중단했어요",
+  ROOM_CHANGED: "다른 채팅방으로 이동해서 멈췄어요",
+  TAB_HIDDEN: "제타 탭이 보이지 않는 동안 진행이 멈췄어요",
+  PAGE_RELOADED: "페이지가 새로고침돼서 멈췄어요",
+  TAB_CLOSED: "제타 탭이 닫혀서 멈췄어요",
+  NO_ACTIVE_JOB: "진행 중인 수집을 찾지 못했어요",
   COLLECT_FAILED: "불러오는 중 문제가 생겼어요",
 };
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -838,22 +844,28 @@ function collectProgressText(p) {
   return `${head}… (${p.loaded}개)`;
 }
 
-async function fullCollectConversation(base, onProgress) {
+// 수집 시작(또는 진행 중인 작업에 붙기) + 진행 폴링. 작업은 content script가 실행하고 패널은 보여주기만 함
+// opts.attach: 이미 진행 중인 작업에 붙기만 / opts.resume: 저장된 체크포인트에서 이어서
+async function fullCollectConversation(base, onProgress, { attach = false, resume = false } = {}) {
   const { tabId, frameId } = base.meta;
-  const send = (type) => chrome.tabs.sendMessage(tabId, { type }, { frameId });
-  const start = await send(MSG_COLLECT.start);
-  if (!start?.ok) throw new Error(start?.error?.message || "전체 수집을 시작하지 못했어요.");
+  const roomId = ZetaStore.roomIdFromUrl(base.meta.tabUrl);
+  const send = (type, extra = {}) => chrome.tabs.sendMessage(tabId, { type, ...extra }, { frameId });
+  if (!attach) {
+    const start = await send(MSG_COLLECT.start, { roomId, tabId, frameId, resume });
+    if (!start?.ok) throw new Error(start?.error?.message || "전체 수집을 시작하지 못했어요.");
+    if (start.reused && start.sameRoom === false) throw new Error("다른 채팅방의 수집이 아직 진행 중이에요. 끝난 뒤 다시 눌러 주세요.");
+  }
   let cancelSent = false;
   for (;;) {
     await sleepMs(350);
     if (state.cancelCollect && !cancelSent) { cancelSent = true; await send(MSG_COLLECT.cancel).catch(() => {}); }
     const st = await send(MSG_COLLECT.status);
     if (!st?.ok) throw new Error(st?.error?.message || "수집 상태를 확인하지 못했어요.");
-    onProgress(st.progress);
+    onProgress(st.progress, st);
     if (st.state === "running") continue;
     if (st.state === "error") throw new Error(st.error?.message || "수집 중 오류가 났어요.");
     const r = st.result;
-    r.meta = { ...r.meta, frameId, tabId, tabUrl: base.meta.tabUrl, tabTitle: base.meta.tabTitle, framesChecked: base.meta.framesChecked, indexRange: base.meta.indexRange };
+    r.meta = { ...r.meta, jobId: st.jobId, frameId, tabId, tabUrl: base.meta.tabUrl, tabTitle: base.meta.tabTitle, framesChecked: base.meta.framesChecked, indexRange: base.meta.indexRange };
     return r;
   }
 }
@@ -862,22 +874,33 @@ function setupChatLoader(activateTab) {
   const button = document.getElementById("load-chat");
   const cancelBtn = document.getElementById("collect-cancel");
   cancelBtn.addEventListener("click", () => { state.cancelCollect = true; cancelBtn.disabled = true; setStatus("수집을 중단하는 중…"); });
-  button.addEventListener("click", async () => {
+  const CS = () => window.ZetaCollectStore;
+  const handledJobs = new Set();
+  // opts.attach: 진행 중인 작업에 붙기 / opts.adopt: 패널이 없는 동안 끝난 작업 결과 가져오기
+  async function runLoad(opts = {}) {
     if (state.loading || window.ZetaCharacters?.isBusy()) return;
     state.loading = true;
     state.collectLoaded = null;
     window.ZetaAnalysis?.renderStats?.();
     button.disabled = true;
-    setStatus("불러오는 중…");
+    setStatus(opts.attach ? "진행 중인 수집을 이어서 보여드릴게요…" : "불러오는 중…");
+    let completedRoom = null;
     try {
-      let data = await fetchConversation();
+      let data = opts.adopt || (await fetchConversation());
+      const roomId = ZetaStore.roomIdFromUrl(data.meta?.tabUrl);
       // 5단계: 처음/"전체 다시 확인"이면 위로 스크롤해 처음까지 수집, 이후엔 현재 화면의 새 메시지만
-      if (window.ZetaAnalysis && (await window.ZetaAnalysis.needsFullScan(data, state.forceFull))) {
+      if (!opts.adopt && window.ZetaAnalysis && (opts.attach || (await window.ZetaAnalysis.needsFullScan(data, state.forceFull)))) {
         state.cancelCollect = false;
         cancelBtn.hidden = false;
-        setStatus("처음부터 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요.");
+        let resume = false;
+        if (!opts.attach && roomId && CS()) {
+          const m = await CS().loadMeta(roomId).catch(() => null);
+          resume = !state.forceFull && !!m && CS().RESUMABLE.includes(m.state) && m.count > 0; // 중단된 체크포인트 있으면 이어서
+          if (!resume && m) await CS().clear(roomId).catch(() => {}); // 처음부터 다시: 이전 체크포인트 정리
+        }
+        setStatus(resume ? "저장된 수집분에서 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요." : "처음부터 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요.");
         try {
-          data = await fullCollectConversation(data, (p) => setStatus(collectProgressText(p)));
+          data = await fullCollectConversation(data, (p) => setStatus(collectProgressText(p)), { attach: !!opts.attach, resume });
         } catch (err) {
           console.error("[Zeta Companion] 전체 수집 실패:", err?.message);
           data.meta.fullCollect = { complete: false, reason: "COLLECT_FAILED", loaded: data.messages.length, message: err?.message };
@@ -889,8 +912,10 @@ function setupChatLoader(activateTab) {
       state.conversation = data;
       state.error = null;
       const fc = data.meta.fullCollect;
+      if (fc?.complete) completedRoom = roomId;
+      if (fc?.complete && data.meta?.jobId) handledJobs.add(data.meta.jobId); // 완료 처리한 작업은 복구 때 다시 가져오지 않음 (중단된 작업은 같은 id로 재개되므로 제외)
       setStatus(
-        fc ? (fc.complete ? `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.` : `대화 ${data.messages.length}개를 불러왔지만 전부인지는 확인하지 못했어요. (${COLLECT_REASON[fc.reason] || "원인 불명"})`)
+        fc ? (fc.complete ? `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.` : `수집이 끝나지 않았어요 (${COLLECT_REASON[fc.reason] || "원인 불명"}). 모은 ${data.messages.length}개는 저장돼 있고, 다시 누르면 이어서 불러와요. 완료되기 전엔 분석하지 않아요.`)
            : `대화 ${data.messages.length}개를 불러왔어요.`,
         fc && !fc.complete ? "error" : "ok",
       );
@@ -908,12 +933,81 @@ function setupChatLoader(activateTab) {
       refreshNotice(); // 탭은 그대로 유지 (대화 기록은 개발자용)
       // 3단계: 대화 로드 후 프로필 자동 수집 (백그라운드, 대기 안 함)
       // 4단계: 수집 끝난 뒤(팝업 충돌 방지) AI 분석. 동의·키 없으면 API 호출 없이 안내만 갱신
-      if (state.conversation) {
+      const fcDone = state.conversation?.meta?.fullCollect;
+      if (state.conversation && !(fcDone && fcDone.complete !== true)) { // 수집 완료(또는 빠른 불러오기)일 때만 프로필·분석
         const conv = state.conversation;
         const collecting = window.ZetaCharacters ? Promise.resolve(window.ZetaCharacters.collect(conv)).catch(() => {}) : Promise.resolve();
-        collecting.then(() => (window.ZetaAnalysis ? window.ZetaAnalysis.onConversationLoaded(conv) : null));
+        collecting
+          .then(() => (window.ZetaAnalysis ? window.ZetaAnalysis.onConversationLoaded(conv) : null))
+          .then(() => finishCheckpoint(completedRoom))
+          .catch(() => {});
       }
     }
+  }
+
+  // 완료된 체크포인트는 zc:conv에 반영된 것을 확인한 뒤에만 정리 (반영 실패 시 남겨서 다음에 다시 가져옴)
+  async function finishCheckpoint(roomId) {
+    if (!roomId || !CS()) return;
+    const conv = await window.AiStore?.loadConversation(roomId).catch(() => null);
+    if (conv?.sync?.initialCollectionCompleted) await CS().clear(roomId).catch(() => {});
+  }
+
+  // 패널을 열었을 때/탭·방이 바뀌었을 때: 진행 중 작업에 붙기, 끝난 작업 가져오기, 중단된 작업 안내
+  let restoring = false;
+  async function restoreCollect() {
+    if (state.loading || restoring || !CS()) return;
+    restoring = true;
+    try {
+      const tab = await getActiveTab();
+      const roomId = tab?.id && isZetaUrl(tab.url) ? ZetaStore.roomIdFromUrl(tab.url) : null;
+      if (!roomId) return;
+      const meta = await CS().loadMeta(roomId);
+      if (!meta) return;
+      if (meta.state === "running" || meta.state === "verifying") {
+        const alive = await probeJob(tab.id);
+        if (alive) { await runLoad({ attach: true }); return; }
+        if (Date.now() - (meta.updatedAt || 0) > 8000) await CS().patchMeta(roomId, { state: "interrupted", reason: "NO_ACTIVE_JOB" });
+        else return;
+      }
+      const cur = await CS().loadMeta(roomId);
+      if (cur.state === "complete") {
+        if (handledJobs.has(cur.jobId)) return;
+        handledJobs.add(cur.jobId);
+        const saved = await CS().load(roomId);
+        if (saved?.messages.length) {
+          const base = { ok: true, messages: saved.messages, meta: { ...(cur.contentMeta || {}), jobId: cur.jobId, fullCollect: cur.fullCollect, tabId: tab.id, frameId: cur.frameId, tabUrl: tab.url, tabTitle: tab.title || "" } };
+          await runLoad({ adopt: base });
+        }
+      } else if (CS().RESUMABLE.includes(cur.state)) {
+        setStatus(`수집이 멈춰 있어요 (${COLLECT_REASON[cur.reason] || "원인 불명"}). 모은 ${cur.count}개는 저장돼 있어요. '${button.textContent.trim()}'를 누르면 이어서 불러와요.`, "error");
+      }
+    } catch (err) {
+      console.debug("[Zeta Companion] 수집 상태 복구 실패:", err?.message);
+    } finally {
+      restoring = false;
+    }
+  }
+
+  // 진행 중인 content job이 실제로 살아 있는지 (재주입해도 job은 유지됨)
+  async function probeJob(tabId) {
+    try {
+      const frameIds = await injectIntoFrames(tabId);
+      for (const frameId of frameIds) {
+        const st = await chrome.tabs.sendMessage(tabId, { type: MSG_COLLECT.status }, { frameId }).catch(() => null);
+        if (st?.ok && st.state === "running") return true;
+      }
+    } catch { /* 연결 실패 = 없음 */ }
+    return false;
+  }
+
+  button.addEventListener("click", () => runLoad());
+  restoreCollect();
+  let restoreTimer = null;
+  const scheduleRestore = () => { clearTimeout(restoreTimer); restoreTimer = setTimeout(restoreCollect, 400); };
+  chrome.tabs.onActivated.addListener(scheduleRestore);
+  chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url) scheduleRestore(); });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && Object.keys(changes).some((k) => /^zc:collect:[^:]+$/.test(k))) scheduleRestore();
   });
 }
 

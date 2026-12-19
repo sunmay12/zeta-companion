@@ -212,14 +212,17 @@
     }
     if (rowKey) { // 지정 행 안에서만
       const wrapper = findRowWrapper(rowKey);
-      if (!wrapper) return fail("ROW_NOT_RENDERED", "그 메시지 행이 지금 화면(DOM)에 없어요.", { rowKey });
+      if (!wrapper) 
+        return fail("ROW_NOT_RENDERED", "그 메시지 행이 지금 화면(DOM)에 없어요.", { rowKey });
       const { btn, speakerFound } = findAvatarInRow(wrapper, name, imageKey);
-      if (!btn) return fail("AVATAR_NOT_IN_ROW", `이 메시지 행에서 '${name}'의 프로필 버튼을 찾지 못했어요.`, { rowKey, speakerFound });
+      if (!btn) 
+        return fail("AVATAR_NOT_IN_ROW", `이 메시지 행에서 '${name}'의 프로필 버튼을 찾지 못했어요.`, { rowKey, speakerFound });
       btn.click();
       return { ok: true, scope: "row" };
     }
     const btn = findAvatarButton(name, imageKey);
-    if (!btn) return fail("AVATAR_NOT_FOUND", `'${name}'의 프로필 버튼을 이 프레임에서 찾지 못했어요.`);
+    if (!btn) 
+      return fail("AVATAR_NOT_FOUND", `'${name}'의 프로필 버튼을 이 프레임에서 찾지 못했어요.`);
     btn.click();
     return { ok: true, scope: "screen" };
   }
@@ -227,14 +230,16 @@
   async function handleRead({ name, requestId, timeoutMs = 4000, linked = false }) {
     let exact = await waitFor(() => findPanelByTitle(name, linked), timeoutMs, requestId);
     if (!exact) {
-      if (cancelled.has(requestId)) return { ok: true, status: "cancelled" };
+      if (cancelled.has(requestId)) 
+        return { ok: true, status: "cancelled" };
       const others = findPanels();
       return others.length ? { ok: true, status: "mismatch", titles: others.map((p) => p.title) } : { ok: true, status: "none" };
     }
     if (exact.loose) {
       // 제목만 있고 설명 없음: 설명이 늦게 그려지는 중일 수 있어 잠깐 대기 후에도 없으면 '내용 빈 프로필'
       const strict = await waitFor(() => { const p = findPanelByTitle(name, linked); return p && !p.loose ? p : null; }, Math.min(timeoutMs, 1500), requestId);
-      if (!strict) return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
+      if (!strict) 
+        return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
       exact = strict;
     }
 
@@ -250,7 +255,8 @@
       // 펼침 확인: aria-expanded="true" / line-clamp 제거 / 글자 수 증가 중 하나
       const after = await waitFor(() => {
         const p = findPanelByTitle(name, linked);
-        if (!p) return null;
+        if (!p) 
+          return null;
         const t = findToggle(p);
         const ok =
           t?.getAttribute("aria-expanded") === "true" ||
@@ -269,7 +275,8 @@
 
     const finalText = readDescription(panel);
     const description = finalText.length >= before.length ? finalText : before; // 더 긴 쪽(안 잘린 쪽)
-    if (!description) return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
+    if (!description)
+      return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
     return { ok: true, status: "found", title: panel.title, matchedBy: norm(panel.title) === norm(name) ? "exact" : "prefix", description, hadToggle, expanded, isTop: window === window.top };
   }
 

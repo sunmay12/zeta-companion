@@ -9,21 +9,18 @@
   const Z = (globalThis.ZetaContent = globalThis.ZetaContent || {});
   const { MSG_EXTRACT, MSG_PROFILE, anchorOf, extractMessages, fail, findScroller, goTo, handleCancel, handleClose, handleGotoRow, handleOpen, handleRead, handleScrollRestore, handleScrollSave, handleState, handleUserClose, handleUserRead, handleUserState, metrics, movement, scrollByDy, setFromBottom, setFromTop, settle, sleep } = Z;
 
-  // =====================================================================
   // 5단계: 전체 대화 수집 (위로 스크롤하며 과거 메시지 수집)
   // 가상 목록(화면 근처 행만 DOM) + 위로 올리면 과거 로딩 → 한 칸씩 올리며 DOM 변화 확인, 맨 위 도달 판정
   // UNVERIFIED: 스크롤 컨테이너 위치, 과거 로딩 방식(무한 스크롤), data-index 0 시작 여부
   //   - 컨테이너: 행 조상 중 첫 overflow-y:auto/scroll 요소 (구조로 탐색)
   //   - 처음 도착 판정(엄격): 맨 위 + 여러 번 대기해도 새 메시지/높이 변화 없음 + 최소 data-index 0
   //     → 하나라도 미확인 시 complete=false (완료 표시 안 함)
-  // =====================================================================
   const MSG_COLLECT = {
     start: "zeta-companion/collect-start",
     status: "zeta-companion/collect-status",
     cancel: "zeta-companion/collect-cancel",
+    pause: "zeta-companion/collect-pause",
   };
-
-  let collectJob = null;
 
   const keyOfMsg = (m) => m.id || `@${m.index}:${m.speaker}:${String(m.content).slice(0, 40)}`;
 
@@ -194,7 +191,8 @@
     const MAX_STEPS = job.maxSteps;
     const first = extractMessages();
     if (!first.ok) { job.state = "error"; job.error = first.error; return; }
-    const acc = [];
+    const acc = job.seed ? [...job.seed] : []; // 이어하기: 체크포인트 메시지가 닻 역할 (중복 안 생김)
+    job.acc = acc; // 체크포인트 저장용 참조 (contentJob.js)
     const orphans = [];
     mergeSnapshot(acc, first.messages);
     let lastMeta = first.meta;
@@ -361,24 +359,12 @@
     job.state = job.cancel ? "cancelled" : "done";
   }
 
-  function handleCollectStart({ maxSteps = 600, timeLimitMs } = {}) {
-    if (collectJob && collectJob.state === "running") return { ok: true, jobId: collectJob.id, reused: true };
-    const job = { id: `${Date.now()}`, state: "running", cancel: false, progress: { loaded: 0, steps: 0, atTop: false, phase: "bottom" }, result: null, error: null, maxSteps, timeLimitMs };
-    collectJob = job;
-    runCollect(job).catch((err) => { job.state = "error"; job.error = { code: "COLLECT_FAILED", message: err?.message || "알 수 없는 오류" }; });
-    return { ok: true, jobId: job.id };
-  }
-
-  function handleCollectStatus() {
-    const j = collectJob;
-    if (!j) return fail("NO_JOB", "진행 중인 수집이 없어요.");
-    return { ok: true, jobId: j.id, state: j.state, progress: j.progress, error: j.error, result: j.state === "running" ? null : j.result };
-  }
-
-  function handleCollectCancel() {
-    if (collectJob && collectJob.state === "running") collectJob.cancel = true;
-    return { ok: true };
-  }
+  // 시작·상태·취소·일시정지는 contentJob.js (job은 재주입돼도 유지되는 ZetaContent.collectJob)
+  Z.runCollect = runCollect;
+  const handleCollectStart = (opts = {}) => Z.JobKit.start(opts, runCollect);
+  const handleCollectStatus = () => Z.JobKit.status();
+  const handleCollectCancel = () => Z.JobKit.cancel();
+  const handleCollectPause = (msg) => Z.JobKit.pause(msg);
 
   const PROFILE_HANDLERS = {
     [MSG_PROFILE.goto]: handleGotoRow,
@@ -395,6 +381,7 @@
     [MSG_COLLECT.start]: handleCollectStart,
     [MSG_COLLECT.status]: handleCollectStatus,
     [MSG_COLLECT.cancel]: handleCollectCancel,
+    [MSG_COLLECT.pause]: handleCollectPause,
   };
 
   // ---------- 사이드 패널과의 통신 ----------
