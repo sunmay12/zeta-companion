@@ -8,11 +8,13 @@
   const Z = (globalThis.ZetaContent = globalThis.ZetaContent || {});
   const { SELECTORS, blockOf, collectRoots, extractParagraphs, fail, isHiddenSlide, isVisible, queryAll, readSpeaker } = Z;
 
+  // =====================================================================
   // 3단계: 캐릭터 프로필(기본 설정) 수집
   // 흐름(사이드 패널 지휘): state(열린 패널 확인) → open(아바타 클릭) → read(이름·설명, 더보기 펼침) → close
   // 실제 제타 미확인 가정은 UNVERIFIED 표시
   //   - 프로필 팝업이 열리는 프레임(본문/채팅 iframe) → 모든 프레임에서 탐색 (가정 안 함)
   //   - 닫는 법 → 라벨 있는 닫기 버튼 → Escape 순 시도, 닫힘 미확인 시 즉시 중단
+  // =====================================================================
   const MSG_PROFILE = {
     state: "zeta-companion/profile-state",
     open: "zeta-companion/profile-open",
@@ -299,10 +301,12 @@
   }
 
 
+  // =====================================================================
   // 주인공(내) 프로필: 내 말풍선의 프로필 버튼(열기는 위 handleOpen 재사용) → 프로필 선택 화면 읽기 → 닫기
   // 화면 구조(사용자 제공 실제 DOM): 제목 "추천 대화 프로필" / "내 대화 프로필" 아래에 행(button > 이미지 + 이름 span + 설명 span)
   // 선택된 추천 프로필 = 추천 영역 + 비활성(disabled) 버튼 + 이미지 옆 체크 아이콘 (클래스 이름만으로 판단 안 함)
   // 제목 요소 종류·화면 래퍼(dialog 여부)는 UNVERIFIED → 제목 텍스트로 찾고, 클릭은 열기/닫기 외 절대 안 함 (프로필 선택 변경 금지)
+  // =====================================================================
   const USER_SECTION = { recommended: "추천 대화 프로필", mine: "내 대화 프로필" };
   const USER_DEFAULT_IMG = /\/default-profile|\/user-chat-profile-image\//i;
 
@@ -425,10 +429,12 @@
     return fail("CLOSE_FAILED", "프로필 창이 닫혔는지 확인하지 못했어요.", { triedButton: !!btn });
   }
 
+  // =====================================================================
   // 대화 프로필 메뉴: [Open chat menu] → [대화 프로필] → 다이얼로그에서 '체크된' 프로필 읽기 → 닫기
   // 이름·프로필을 숨겨도 제타가 가진 '실제 선택된 대화 프로필'을 얻는 경로. 추천/내 대화 프로필 양쪽 지원
   // 규칙: 우리가 연 것만 닫음 · 이미 열린 메뉴/다이얼로그는 중복 열기 안 함 · 프로필 항목 클릭 절대 안 함(선택 변경 금지)
   // UNVERIFIED(실제 Chrome): 메뉴 항목 요소 종류, 다이얼로그 닫기 방식, 체크 표시 위치(이미지 래퍼 안 가정 + 보조 판정)
+  // =====================================================================
   const CHAT_MENU_BTN = 'button[aria-label="Open chat menu"]';
   const CHAT_DIALOG = 'section[role="dialog"][aria-label="대화 프로필"]';
   const CHAT_MENU_ITEM_TEXT = "대화 프로필";

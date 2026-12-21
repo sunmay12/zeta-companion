@@ -7,7 +7,9 @@
   const Core = typeof module !== "undefined" && module.exports ? require("./analysisCore.js") : root.AnalysisCore;
   const { LIM, norm, clip, clone, uniq, nameKey, characterIdFor } = Core;
 
+  // =====================================================================
   // 4) 응답 검증
+  // =====================================================================
   class InvalidResponse extends Error {
     constructor(message) {
       super(message);
@@ -121,7 +123,9 @@
     return { value: { characters, events, relationships, story }, warnings };
   }
 
+  // =====================================================================
   // 5) 누적 병합
+  // =====================================================================
   function emptyAnalysis(conversationId) {
     return {
       conversationId,
@@ -138,7 +142,9 @@
     };
   }
 
+  // =====================================================================
   // 분석 결과 재검토 표시: 수정된 메시지 근거 항목에 needsReview (선택적 재검토용)
+  // =====================================================================
   function reviewTargets(a) {
     const out = [];
     for (const c of a.characters) {

@@ -9,12 +9,14 @@
   const Z = (globalThis.ZetaContent = globalThis.ZetaContent || {});
   const { MSG_EXTRACT, MSG_PROFILE, anchorOf, extractMessages, fail, findScroller, goTo, handleCancel, handleClose, handleGotoRow, handleOpen, handleRead, handleScrollRestore, handleScrollSave, handleState, handleChatProfileRead, handleUserClose, handleUserRead, handleUserState, metrics, movement, scrollByDy, setFromBottom, setFromTop, settle, sleep } = Z;
 
+  // =====================================================================
   // 5단계: 전체 대화 수집 (위로 스크롤하며 과거 메시지 수집)
   // 가상 목록(화면 근처 행만 DOM) + 위로 올리면 과거 로딩 → 한 칸씩 올리며 DOM 변화 확인, 맨 위 도달 판정
   // UNVERIFIED: 스크롤 컨테이너 위치, 과거 로딩 방식(무한 스크롤), data-index 0 시작 여부
   //   - 컨테이너: 행 조상 중 첫 overflow-y:auto/scroll 요소 (구조로 탐색)
   //   - 처음 도착 판정(엄격): 맨 위 + 여러 번 대기해도 새 메시지/높이 변화 없음 + 최소 data-index 0
   //     → 하나라도 미확인 시 complete=false (완료 표시 안 함)
+  // =====================================================================
   const MSG_COLLECT = {
     start: "zeta-companion/collect-start",
     status: "zeta-companion/collect-status",
@@ -57,18 +59,25 @@
   // 1..N 연속을 가정 않고 검사: 빈 번호 있으면 INDEX_GAP, 완료 처리 안 함
   // 비메시지 래퍼(로딩 표시·빈 영역)도 번호 차지 → 지도엔 포함, 메시지로는 읽지 않음
   // ---------------------------------------------------------------------
-  const isVolatileKey = (k) => /PENDING/i.test(String(k || ""));
+  const isVolatileKey = (k) => /PENDING|^local-reply|^wrapper#/i.test(String(k || "")); // 임시 키(답변 직후 local-reply-N 등)
 
   const rowKeyOf = (m) => m.rowKey ?? String(m.id ?? "").replace(/#\d+$/, "");
 
   function createIndexMap() {
-    return { byIndex: new Map(), byKey: new Map(), invalid: [], mismatch: [], dupIndex: [], dupKey: [], guide: null };
+    return { byIndex: new Map(), byKey: new Map(), byRowId: new Map(), invalid: [], mismatch: [], dupIndex: [], dupKey: [], dupRowId: [], guide: null };
   }
 
   function addIndexItems(map, items) {
     for (const it of items || []) {
       if (!Number.isInteger(it.index) || it.index < 0) { map.invalid.push({ key: it.key ?? null, index: it.index ?? null, kind: it.kind }); continue; }
-      if (it.mismatch) map.mismatch.push({ index: it.index, key: it.key, rowId: it.rowId });
+      // data-key ≠ row.id 는 정상 구조일 수 있음 → 실패가 아니라 진단 기록만 (실제 중복은 아래 dupKey/dupRowId/dupIndex 가 검출)
+      if (it.mismatch) map.mismatch.push({ index: it.index, key: it.key, rowId: it.rowId, rowIds: it.rowIds });
+      // 같은 안쪽 row.id 가 다른 번호의 래퍼에 나타나면 실제 중복/DOM 재사용 오류
+      for (const rid of it.rowIds || []) {
+        const pr = map.byRowId.get(rid);
+        if (pr === undefined) map.byRowId.set(rid, it.index);
+        else if (pr !== it.index) map.dupRowId.push({ rowId: rid, indexes: [pr, it.index] });
+      }
       const label = it.key ?? `(no-key)@${it.index}`;
       const prev = map.byIndex.get(it.index);
       if (!prev) map.byIndex.set(it.index, { label, kind: it.kind });
@@ -83,19 +92,24 @@
   }
 
   // 반환: { ok:true, first, last, count } | { ok:false, reason, detail }
-  function validateIndexMap(map) {
-    const bad = (reason, detail) => ({ ok: false, reason, detail });
+  function validateIndexMap(map, { partial = false } = {}) {
+    // key/id 불일치는 진단 정보로 모든 결과에 첨부
+    const idDiffer = map.mismatch.length ? { count: map.mismatch.length, sample: map.mismatch.slice(0, 5) } : null;
+    const bad = (reason, detail) => ({ ok: false, reason, detail: idDiffer ? { ...detail, idDiffer } : detail });
     if (map.invalid.length) return bad("INVALID_INDEX", { count: map.invalid.length, sample: map.invalid.slice(0, 5) });
-    if (map.mismatch.length) return bad("ROW_ID_MISMATCH", { count: map.mismatch.length, sample: map.mismatch.slice(0, 5) });
     if (map.dupIndex.length) return bad("DUPLICATE_INDEX", { count: map.dupIndex.length, sample: map.dupIndex.slice(0, 5) });
     if (map.dupKey.length) return bad("DUPLICATE_ROW_KEY", { count: map.dupKey.length, sample: map.dupKey.slice(0, 5) });
-    if (map.guide === null) return bad("START_MARKER_NOT_FOUND", { stage: "verify" });
-    if (map.guide !== 0) return bad("INVALID_INDEX", { guideIndex: map.guide, note: "first-guide의 data-index가 0이 아니에요" });
-    const last = Math.max(...map.byIndex.keys());
+    if (map.dupRowId.length) return bad("DUPLICATE_ROW_KEY", { kind: "rowId", count: map.dupRowId.length, sample: map.dupRowId.slice(0, 5) });
+    // partial(따라잡기 수집): 저장분을 만난 지점부터 최신까지만 확인 → first-guide·0번부터 연속 요구 없음, '가장 작은 번호~최대 번호'가 빈칸 없이 이어지는지만 검증
+    if (!partial && map.guide === null) return bad("START_MARKER_NOT_FOUND", { stage: "verify" });
+    if (!partial && map.guide !== 0) return bad("INVALID_INDEX", { guideIndex: map.guide, note: "first-guide의 data-index가 0이 아니에요" });
+    if (!map.byIndex.size) return bad("INDEX_GAP", { count: 0, note: "확인된 번호가 없어요" });
+    const keys = [...map.byIndex.keys()];
+    const last = Math.max(...keys), first = partial ? Math.min(...keys) : 0;
     const gaps = [];
-    for (let i = 0; i <= last; i++) if (!map.byIndex.has(i)) gaps.push(i);
-    if (gaps.length) return bad("INDEX_GAP", { count: gaps.length, sample: gaps.slice(0, 10), last });
-    return { ok: true, first: 0, last, count: map.byIndex.size };
+    for (let i = first; i <= last; i++) if (!map.byIndex.has(i)) gaps.push(i);
+    if (gaps.length) return bad("INDEX_GAP", { count: gaps.length, sample: gaps.slice(0, 10), last, first });
+    return { ok: true, first, last, count: map.byIndex.size, idDiffer };
   }
 
   // 점진 병합 순서(acc) == 번호 확정 순서(verified)인지 (행 단위, PENDING 제외)
@@ -121,8 +135,30 @@
     return { ok: true };
   }
 
+  // 최신 끝 판정(스크롤 수치가 아니라 DOM 기준): 렌더된 바깥 래퍼 중 번호가 가장 큰 행이 스크롤 영역 안, 아래 끝에 보이는가
+  // + 진단값(스크롤 요소·scrollTop/scrollHeight/clientHeight·끝 행 위치) 반환
+  function newestEndInfo(sc, map) {
+    const sr = sc.getBoundingClientRect();
+    let maxEl = null, maxIdx = -1;
+    for (const el of sc.querySelectorAll("[data-index]")) {
+      if (el.parentElement?.closest("[data-index]")) continue;
+      const n = Number(el.getAttribute("data-index"));
+      if (Number.isInteger(n) && n > maxIdx) { maxIdx = n; maxEl = el; }
+    }
+    const r = maxEl ? maxEl.getBoundingClientRect() : null;
+    const m = metrics(sc);
+    const mapMax = map.byIndex.size ? Math.max(...map.byIndex.keys()) : -1;
+    return {
+      visible: !!r && r.height > 0 && r.bottom <= sr.bottom + 8 && r.bottom >= sr.top && maxIdx >= mapMax,
+      maxIdx, mapMax, bottomGap: r ? Math.round(r.bottom - sr.bottom) : null,
+      fromBottom: Math.round(m.fromBottom), scrollTop: Math.round(m.top), scrollHeight: sc.scrollHeight, clientHeight: sc.clientHeight,
+      reverse: m.rev, scroller: `${sc.tagName.toLowerCase()}.${[...sc.classList].slice(0, 3).join(".")}`, renderedRows: sc.querySelectorAll("[data-index]").length,
+    };
+  }
+
   // 맨 위(first-guide 보이는 곳)→맨 아래 훑으며 index 지도 작성·검증. 통과 시 번호순 메시지 반환
-  async function verifyPass(sc, job, acc, maxSteps) {
+  // partial: 따라잡기 수집 — 현재 위치(저장분을 만난 곳)에서 시작해 최신까지만 (처음부터 훑지 않음)
+  async function verifyPass(sc, job, acc, maxSteps, { partial = false } = {}) {
     const map = createIndexMap();
     const rowsByIndex = new Map();
     const take = (ex) => {
@@ -141,12 +177,12 @@
     const progress = job.progress;
     progress.phase = "verify";
     const dir = job.dir ?? -1; // 과거 방향 scrollBy 부호 (수집 중 실제 이동으로 확인한 값)
-    if (sc) { setFromTop(sc, 0); await settle(sc); }
+    if (sc && !partial) { setFromTop(sc, 0); await settle(sc); }
     let ex = extractMessages();
     take(ex);
-    if (!ex.meta?.guide?.present) return { ok: false, reason: "START_MARKER_NOT_FOUND", detail: { stage: "verify-top" } };
+    if (!partial && !ex.meta?.guide?.present) return { ok: false, reason: "START_MARKER_NOT_FOUND", detail: { stage: "verify-top" } };
 
-    let steps = 0;
+    let steps = 0, reachedEnd = false;
     if (sc) {
       let stuck = 0;
       while (!job.cancel && steps < maxSteps && metrics(sc).fromBottom > 2) {
@@ -155,18 +191,28 @@
         scrollByDy(sc, -dir * Math.max(120, sc.clientHeight * 0.6)); // 최신 방향으로
         await settle(sc);
         const after = metrics(sc).fromBottom;
-        if (after >= before - 2 && after > 2) { if (++stuck >= 3) return { ok: false, reason: "SCROLL_NOT_MOVING", detail: { stage: "verify", steps } }; } else stuck = 0;
+        if (after >= before - 2 && after > 2) {
+          if (++stuck >= 3) {
+            // 스크롤이 안 움직임 ≠ 곧바로 실패: 이미 끝(최신 행이 보임)인지 DOM으로 확인. 끝이면 번호·순서 검증이 판정, 아니면 진짜 실패(진단값 보존)
+            setFromBottom(sc, 0);
+            await settle(sc, 1500);
+            take(extractMessages());
+            const info = newestEndInfo(sc, map);
+            if (info.visible) { reachedEnd = true; progress.endBy = "dom"; break; }
+            return { ok: false, reason: "SCROLL_NOT_MOVING", detail: { stage: "verify", steps, end: info } };
+          }
+        } else stuck = 0;
         take(extractMessages());
         Object.assign(progress, { verifySteps: steps, verified: rowsByIndex.size });
       }
       if (job.cancel) return { ok: false, reason: "CANCELLED" };
-      if (metrics(sc).fromBottom > 2) return { ok: false, reason: "STEP_LIMIT", detail: { stage: "verify", steps } };
+      if (!reachedEnd && metrics(sc).fromBottom > 2) return { ok: false, reason: "STEP_LIMIT", detail: { stage: "verify", steps } };
       setFromBottom(sc, 0); // 맨 아래 한 번 더 (바닥에서 늘어난 행 포함)
       await settle(sc);
       take(extractMessages());
     }
 
-    const v = validateIndexMap(map);
+    const v = validateIndexMap(map, { partial });
     if (!v.ok) return v;
 
     // 번호순(바깥 행) + 행 안 말풍선은 DOM 순서
@@ -180,17 +226,24 @@
       }
     }
     messages.forEach((m, i) => { m.order = i; });
-    const cmp = compareRowOrder(acc, messages);
+    // partial: 확인 시작 행(번호 기준 첫 행)보다 앞서 모은 행은 비교 제외. ※ data-index는 불러온 구간 기준이라 과거 로딩 때마다 바뀜 → 번호가 아니라 행 키로 자름
+    const trimAcc = () => {
+      const fk = messages.map(rowKeyOf).find((k) => !isVolatileKey(k));
+      const at = fk ? acc.findIndex((m) => rowKeyOf(m) === fk) : -1;
+      return at > 0 ? acc.slice(at) : acc;
+    };
+    const cmp = compareRowOrder(partial ? trimAcc() : acc, messages);
     if (!cmp.ok) return cmp;
 
     const nonMessage = [...map.byIndex.values()].filter((e) => e.kind !== "message" && e.kind !== "guide").length;
-    return { ok: true, messages, info: { first: v.first, last: v.last, indexes: v.count, messageRows: rowsByIndex.size, nonMessageIndexes: nonMessage, verifySteps: steps } };
+    return { ok: true, messages, info: { first: v.first, last: v.last, indexes: v.count, messageRows: rowsByIndex.size, nonMessageIndexes: nonMessage, verifySteps: steps, partial, endBy: reachedEnd ? "dom" : "scroll", ...(v.idDiffer ? { idDiffer: v.idDiffer } : {}) } };
   }
 
   async function runCollect(job) {
     const MAX_STEPS = job.maxSteps;
     const first = extractMessages();
     if (!first.ok) { job.state = "error"; job.error = first.error; return; }
+    const anchors = job.anchors?.length ? new Set(job.anchors) : null; // 따라잡기 수집: 이미 저장된 메시지 id (이걸 만나면 위로 올라가기 멈춤)
     const acc = job.seed ? [...job.seed] : []; // 이어하기: 체크포인트 메시지가 닻 역할 (중복 안 생김)
     job.acc = acc; // 체크포인트 저장용 참조 (contentJob.js)
     const orphans = [];
@@ -223,9 +276,10 @@
       if (bottom.ok && bottom.messages.length) prevKeys = new Set(bottom.messages.map(keyOfMsg));
       progress.loaded = acc.length;
       progress.phase = "scan";
+      if (anchors && acc.some((m) => anchors.has(m.id))) scanEnd = "anchored"; // 맨 아래 화면에서 이미 저장분과 만남
       const stepPx = () => Math.max(120, sc.clientHeight * 0.7);
 
-      for (;;) {
+      for (; scanEnd !== "anchored";) {
         if (job.cancel) { scanEnd = "cancel"; break; }
         if (steps >= MAX_STEPS) { scanEnd = "step-limit"; break; }
         if (Date.now() - T0 > TIME_LIMIT) { scanEnd = "time-limit"; break; }
@@ -250,7 +304,12 @@
           }
           newerStreak = 0;
           if (mv === "none" && m1.fromTop > 1) { // 맨 위도 아닌데 안 움직임
-            if (++noMove >= 3) { scanEnd = "no-move"; break; }
+            if (++noMove >= 3) {
+              // 안 움직임 ≠ 곧바로 실패: 시작 표식(first-guide)이 이미 화면에 있으면 맨 위에 닿은 것 (이후 번호·순서 검증이 판정)
+              const gel = sc.querySelector('[data-key="first-guide"]');
+              if (gel && gel.getBoundingClientRect().bottom >= sc.getBoundingClientRect().top - 8) { guideSeen = true; scanEnd = "found"; progress.endBy = "guide-visible"; break; }
+              scanEnd = "no-move"; break;
+            }
             scrollByDy(sc, dir * stepPx() * 2);
           } else if (mv !== "none") noMove = 0;
         }
@@ -285,6 +344,8 @@
           }
           prevKeys = keysOf(lastE);
         } else if (hasMsgs) prevKeys = keysOf(ex);
+        // 따라잡기 수집: 저장된 메시지를 만났으면 거기서 멈춤 (그 위 과거는 이미 저장돼 있어 다시 읽지 않음)
+        if (anchors && acc.some((m) => anchors.has(m.id))) { scanEnd = "anchored"; Object.assign(progress, { loaded: acc.length, steps }); break; }
         const m2 = metrics(sc);
         atTop = m2.fromTop <= 1;
         // 6) 누적 수·data-index 범위 갱신
@@ -320,14 +381,18 @@
     let complete = true, detail = null, verifiedInfo = null, finalMessages = acc;
     if (job.cancel) { complete = false; reason = "CANCELLED"; }
     else if (unplaced) { complete = false; reason = "ORDER_UNCERTAIN"; }
-    else if (sc && scanEnd !== "found") {
+    else if (sc && scanEnd !== "found" && scanEnd !== "anchored") {
       complete = false;
       reason = SCAN_REASON[scanEnd] || "TOP_NOT_REACHED";
       detail = { stage: "scan", scanEnd, steps, atTop, loaded: acc.length, seconds: Math.round((Date.now() - T0) / 1000) };
     }
-    else if (!guideSeen) { complete = false; reason = "START_MARKER_NOT_FOUND"; detail = { stage: "scan" }; }
+    else if (!guideSeen && scanEnd !== "anchored") { complete = false; reason = "START_MARKER_NOT_FOUND"; detail = { stage: "scan" }; }
     else {
-      const v = await verifyPass(sc, job, acc, MAX_STEPS);
+      let v = await verifyPass(sc, job, acc, MAX_STEPS, { partial: scanEnd === "anchored" });
+        // 따라잡기 검증 중 위쪽 과거 로딩으로 번호가 다시 매겨졌을 수 있음(번호는 불러온 구간 기준) → 번호 관련 실패만 새 지도로 1회 재시도
+        if (!v.ok && scanEnd === "anchored" && ["DUPLICATE_ROW_KEY", "DUPLICATE_INDEX", "INDEX_GAP", "UNSTABLE_LOADING", "ORDER_MISMATCH"].includes(v.reason) && !job.cancel) {
+          v = await verifyPass(sc, job, acc, MAX_STEPS, { partial: true });
+        }
       if (v.ok) { verifiedInfo = v.info; finalMessages = v.messages; }
       else { complete = false; reason = v.reason; detail = v.detail || null; }
     }
@@ -348,7 +413,7 @@
       meta: {
         ...lastMeta,
         fullCollect: {
-          complete, reachedStart: complete, verified: !!verifiedInfo, reason, detail,
+          complete, reachedStart: complete && scanEnd !== "anchored", mode: scanEnd === "anchored" ? "catchup" : "full", verified: !!verifiedInfo, reason, detail,
           guideFound: guideSeen, indexInfo: verifiedInfo,
           steps, loaded: finalMessages.length, unplaced, scrollable: !!sc,
           scanEnd, scroller: scInfo, dirSign: dir, flips, recoveries, seconds: Math.round((Date.now() - T0) / 1000),

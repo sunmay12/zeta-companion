@@ -76,16 +76,18 @@
       const prevSync = JSON.stringify(sync);
       if (collection) {
         sync.lastCollectionComplete = !!collection.complete;
-        sync.reachedStart = !!collection.reachedStart;
+        if (collection.mode !== "catchup") { // 따라잡기(새 메시지만)는 '처음까지 확인' 기록을 바꾸지 않음
+          sync.reachedStart = !!collection.reachedStart;
+          sync.lastFullScanAt = now();
+        }
         sync.reason = collection.reason || null;
-        sync.lastFullScanAt = now();
         if (collection.complete) sync.initialCollectionCompleted = true; // 한 번 확인되면 유지
       }
       sync.collectedCount = conversation.messages.length;
       sync.lastCollectedOrder = conversation.messages.length - 1;
       sync.lastCollectedAt = now();
       sync.orderUncertain = conversation.unplaced.length > 0;
-      const changed = !stored || stats.added || stats.edited || collection || stats.unplaced || stored.schema !== 2 || JSON.stringify({ ...sync, lastCollectedAt: null }) !== JSON.stringify({ ...JSON.parse(prevSync), lastCollectedAt: null });
+      const changed = !stored || stats.added || stats.edited || stats.rekeyed || collection || stats.unplaced || stored.schema !== 2 || JSON.stringify({ ...sync, lastCollectedAt: null }) !== JSON.stringify({ ...JSON.parse(prevSync), lastCollectedAt: null });
       if (changed) await store.commit(roomId, { conversation }, area);
       // 과거 메시지 삽입으로 order 밀림 → 분석 순서 값도 근거 기준 재계산
       if (stats.added) {

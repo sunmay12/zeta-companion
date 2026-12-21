@@ -53,18 +53,18 @@
     if (isRunning(cur)) { // 이미 진행 중: 새로 시작하지 않고 기존 작업 상태 반환
       return { ok: true, jobId: cur.id, reused: true, roomId: cur.roomId, sameRoom: !opts.roomId || !cur.roomId || opts.roomId === cur.roomId, progress: cur.progress };
     }
-    const { maxSteps = 600, timeLimitMs, roomId = null, tabId = null, frameId = null, resume = false, jobId = null } = opts;
+    const { maxSteps = 600, timeLimitMs, roomId = null, tabId = null, frameId = null, resume = false, jobId = null, anchors = null, noCheckpoint = false } = opts;
     const job = {
       id: jobId || `${Date.now()}`, roomId, tabId, frameId, state: "running", cancel: false, attempt: 1,
       progress: { loaded: 0, steps: 0, atTop: false, phase: "bottom" }, result: null, error: null, maxSteps, timeLimitMs,
-      seed: null, acc: null, frozen: null, pauseReason: null, userCancel: false,
+      seed: null, anchors: Array.isArray(anchors) && anchors.length ? anchors : null, acc: null, frozen: null, pauseReason: null, userCancel: false,
       diag: { visibility: document.visibilityState, hiddenMs: 0, stepMs: null, stallMs: 0, stalledHidden: false },
     };
     Z.collectJob = job; // 먼저 등록 (동시 시작 요청 차단)
 
     let writer = null;
     const S = store();
-    if (roomId && S && globalThis.chrome?.storage?.local) {
+    if (roomId && S && !noCheckpoint && globalThis.chrome?.storage?.local) { // 따라잡기 수집은 기존 체크포인트를 덮어쓰지 않으려 체크포인트 없이 실행
       try {
         let seeded = null;
         if (resume) {
@@ -150,7 +150,7 @@
           if (w && job.roomId) await store().replaceAll(job.roomId, job.result.messages, { jobId: job.id, roomId: job.roomId, tabId: job.tabId, frameId: job.frameId, startedAt: Date.now(), attempt: job.attempt }, ckpt(job, "complete", { complete: true, fullCollect: fc, contentMeta: job.result.meta }));
         } else if (w) {
           const st = job.userCancel ? "cancelled" : "failed";
-          await w.flush(job.result.messages || job.acc || [], ckpt(job, st, { reason: fc?.reason || null }), true);
+          await w.flush(job.result.messages || job.acc || [], ckpt(job, st, { reason: fc?.reason || null, detail: fc?.detail || null }), true);
         }
       }
     } catch (err) { console.debug("[Zeta Companion] 체크포인트 저장 실패:", err?.message); }

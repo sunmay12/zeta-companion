@@ -212,7 +212,7 @@
       line.append(el("span", "", `수집 ${c.total}개`), el("span", "", `분석 완료 ${c.completed}`), el("span", "", `대기 ${c.pending}`));
       if (c.needs_review) line.append(el("span", "warn", `재검토 ${c.needs_review}`));
       if (c.failed) line.append(el("span", "bad", `실패 ${c.failed}`));
-      line.append(el("span", sync.initialCollectionCompleted ? "ok" : "warn", sync.initialCollectionCompleted ? "전체 수집 완료(처음까지 확인)" : `전체 수집 미확인 (${sync.reason || "-"})`));
+      line.append(el("span", sync.initialCollectionCompleted ? "ok" : "warn", sync.initialCollectionCompleted ? "전체 수집 완료" : `전체 수집 미확인 (${sync.reason || "-"})`));
       box.append(line);
     }
   }
@@ -226,7 +226,7 @@
     t.textContent = view.roomId ? name : "";
     t.hidden = !view.roomId;
     const es = $("empty-state");
-    if (es) es.textContent = !view.roomId ? "제타 채팅방을 열면 대화를 불러올 수 있어요." : (view.conv?.messages?.length || 0) > 0 ? "" : "대화를 불러와 주세요."; // 수집분이 있으면 상태 줄이 안내
+    if (es) es.textContent = !view.roomId ? "제타 채팅방을 열면 대화를 불러올 수 있어요." : (view.conv?.messages?.length || 0) > 0 || state.loading ? "" : "대화를 불러와 주세요."; // 수집분이 있으면 상태 줄이 안내
   }
 
   async function retryFailed() {
@@ -485,6 +485,21 @@
       return false;
     } catch {
       return true;
+    }
+  }
+  // 따라잡기 수집용 닻: 저장분이 있고(처음 전체 수집 완료) 강제 전체 확인이 아니면, 저장된 최신 메시지 id들을 돌려줌
+  // → 위로 스크롤하다 이 중 하나를 만나면 멈추고 그 이후만 이어 붙임 (과거 전체를 다시 읽지 않음). 없으면 null = 기존 전체 수집
+  async function catchupAnchors(conversation, force) {
+    if (force) return null;
+    const roomId = ZetaStore.roomIdFromUrl(conversation?.meta?.tabUrl);
+    if (!roomId) return null;
+    try {
+      const conv = await window.AiStore.loadConversation(roomId);
+      if (!conv?.sync?.initialCollectionCompleted || !conv.messages?.length) return null;
+      const ids = conv.messages.map((m) => m.sourceId).filter((id) => id && !/PENDING/i.test(id) && !/^(local-reply|wrapper#)/i.test(id)); // 임시 키는 닻으로 쓰지 않음
+      return ids.length ? ids.slice(-400) : null;
+    } catch {
+      return null;
     }
   }
   function requestFullScan() {
@@ -769,7 +784,7 @@
   document.addEventListener("DOMContentLoaded", async () => {
     service = buildService();
     window.ZetaAnalysis = {
-      onConversationLoaded, refresh, needsFullScan, requestFullScan, updateMainButton, analyzeNow, retryNow,
+      onConversationLoaded, refresh, needsFullScan, catchupAnchors, requestFullScan, updateMainButton, analyzeNow, retryNow,
       hasAnalysis, hasData, renderStats, fillCharacterAnalysis, appendExtraCards,
       _view: view, _service: service,
     };

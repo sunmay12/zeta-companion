@@ -7,7 +7,9 @@
   const Core = typeof module !== "undefined" && module.exports ? require("./analysisCore.js") : root.AnalysisCore;
   const { nameKey, clip } = Core;
 
+  // =====================================================================
   // 2) 청크 나누기
+  // =====================================================================
   function chunkMessages(msgs, { maxChars, maxMessages }) {
     const chunks = [];
     let cur = [], size = 0;
@@ -22,7 +24,9 @@
     return chunks;
   }
 
+  // =====================================================================
   // 3) 프롬프트 (모델 중립)
+  // =====================================================================
   const SYSTEM_PROMPT = [
     "You analyse an ongoing role-play / story conversation and maintain a cumulative story analysis.",
     "You receive: (a) NEW_MESSAGES, the only new material; (b) PREVIOUS_ANALYSIS, what is already known; (c) KNOWN_SPEAKERS with optional official profile text.",

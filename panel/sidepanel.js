@@ -833,6 +833,14 @@ const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 state.cancelCollect = false;
 state.forceFull = false;
 
+// 실패 사유 + 어느 단계에서 멈췄는지 (순서 확인 단계 사유는 따로 표시)
+const VERIFY_REASONS = ["INVALID_INDEX", "DUPLICATE_INDEX", "DUPLICATE_ROW_KEY", "INDEX_GAP", "ORDER_MISMATCH", "UNSTABLE_LOADING"];
+function collectFailText(reason, detail) {
+  const why = COLLECT_REASON[reason] || "원인 불명";
+  const verify = VERIFY_REASONS.includes(reason) || detail?.stage === "verify" || detail?.stage === "verify-top";
+  return verify ? `대화 순서 확인 단계: ${why}` : detail?.stage === "scan" ? `이전 대화 확인 단계: ${why}` : why;
+}
+
 // 수집 단계 문구 (content.js progress.phase: bottom → scan → verify → restore → done)
 function collectProgressText(p) {
   state.collectLoaded = p.loaded; window.ZetaAnalysis?.renderStats?.(); // 현황 '수집 중' 갱신
@@ -846,12 +854,12 @@ function collectProgressText(p) {
 
 // 수집 시작(또는 진행 중인 작업에 붙기) + 진행 폴링. 작업은 content script가 실행하고 패널은 보여주기만 함
 // opts.attach: 이미 진행 중인 작업에 붙기만 / opts.resume: 저장된 체크포인트에서 이어서
-async function fullCollectConversation(base, onProgress, { attach = false, resume = false } = {}) {
+async function fullCollectConversation(base, onProgress, { attach = false, resume = false, anchors = null } = {}) {
   const { tabId, frameId } = base.meta;
   const roomId = ZetaStore.roomIdFromUrl(base.meta.tabUrl);
   const send = (type, extra = {}) => chrome.tabs.sendMessage(tabId, { type, ...extra }, { frameId });
   if (!attach) {
-    const start = await send(MSG_COLLECT.start, { roomId, tabId, frameId, resume });
+    const start = await send(MSG_COLLECT.start, { roomId, tabId, frameId, resume, ...(anchors ? { anchors, noCheckpoint: true } : {}) }); // 따라잡기: 기존 체크포인트 보존 위해 체크포인트 없이
     if (!start?.ok) throw new Error(start?.error?.message || "전체 수집을 시작하지 못했어요.");
     if (start.reused && start.sameRoom === false) throw new Error("다른 채팅방의 수집이 아직 진행 중이에요. 끝난 뒤 다시 눌러 주세요.");
   }
@@ -893,15 +901,16 @@ function setupChatLoader(activateTab) {
       if (!opts.adopt && window.ZetaAnalysis && (opts.attach || (await window.ZetaAnalysis.needsFullScan(data, state.forceFull)))) {
         state.cancelCollect = false;
         cancelBtn.hidden = false;
-        let resume = false;
+        let resume = false, anchors = null;
         if (!opts.attach && roomId && CS()) {
+          anchors = (await window.ZetaAnalysis?.catchupAnchors?.(data, state.forceFull)) || null; // 저장분이 있으면 새 메시지만 따라잡기
           const m = await CS().loadMeta(roomId).catch(() => null);
-          resume = !state.forceFull && !!m && CS().RESUMABLE.includes(m.state) && m.count > 0; // 중단된 체크포인트 있으면 이어서
-          if (!resume && m) await CS().clear(roomId).catch(() => {}); // 처음부터 다시: 이전 체크포인트 정리
+          resume = !anchors && !state.forceFull && !!m && CS().RESUMABLE.includes(m.state) && m.count > 0; // 중단된 체크포인트 있으면 이어서
+          if (!resume && !anchors && m) await CS().clear(roomId).catch(() => {}); // 처음부터 다시: 이전 체크포인트 정리 (따라잡기는 기존 체크포인트를 건드리지 않음)
         }
-        setStatus(resume ? "저장된 수집분에서 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요." : "처음부터 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요.");
+        setStatus(anchors ? "새 대화만 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요." : resume ? "저장된 수집분에서 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요." : "처음부터 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요.");
         try {
-          data = await fullCollectConversation(data, (p) => setStatus(collectProgressText(p)), { attach: !!opts.attach, resume });
+          data = await fullCollectConversation(data, (p) => setStatus(collectProgressText(p)), { attach: !!opts.attach, resume, anchors });
         } catch (err) {
           console.error("[Zeta Companion] 전체 수집 실패:", err?.message);
           data.meta.fullCollect = { complete: false, reason: "COLLECT_FAILED", loaded: data.messages.length, message: err?.message };
@@ -916,7 +925,7 @@ function setupChatLoader(activateTab) {
       if (fc?.complete) completedRoom = roomId;
       if (fc?.complete && data.meta?.jobId) handledJobs.add(data.meta.jobId); // 완료 처리한 작업은 복구 때 다시 가져오지 않음 (중단된 작업은 같은 id로 재개되므로 제외)
       setStatus(
-        fc ? (fc.complete ? `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.` : `모은 ${data.messages.length}개는 저장돼 있어요. (${COLLECT_REASON[fc.reason] || "원인 불명"})`)
+        fc ? (fc.complete ? (fc.mode === "catchup" ? `새 대화를 이어서 불러왔어요. (이어 붙인 구간 ${data.messages.length}개 확인)` : `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.`) : `모은 ${data.messages.length}개는 저장돼 있어요. (${collectFailText(fc.reason, fc.detail)})`)
            : `대화 ${data.messages.length}개를 불러왔어요.`,
         fc && !fc.complete ? "error" : "ok",
       );
@@ -983,7 +992,7 @@ function setupChatLoader(activateTab) {
           await runLoad({ adopt: base });
         }
       } else if (CS().RESUMABLE.includes(cur.state)) {
-        setStatus(`모은 ${cur.count}개는 저장돼 있어요. (${COLLECT_REASON[cur.reason] || "원인 불명"})`, "error");
+        setStatus(`모은 ${cur.count}개는 저장돼 있어요. (${collectFailText(cur.reason, cur.detail)})`, "error");
       }
     } catch (err) {
       console.debug("[Zeta Companion] 수집 상태 복구 실패:", err?.message);

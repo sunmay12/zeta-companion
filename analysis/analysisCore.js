@@ -46,8 +46,10 @@
 
   // 보조 식별값: 유형+화자+본문 해시 (ID 변경 대비)
   const fingerprint = (m) => `${m.type}|${nameKey(m.speaker)}|${hash(norm(m.content))}`;
-  // 제타 미확정 메시지(예: message-PENDING-35)는 ID가 나중에 바뀜
-  const isVolatileId = (id) => !id || /PENDING/i.test(id);
+  // 제타 미확정 메시지는 ID가 나중에 바뀜: message-PENDING-35, 답변 직후 임시 키 local-reply-N, 키 없는 래퍼(wrapper#N)
+  // (실제 확인: local-reply-N 은 새로고침 후 message-MESSAGE-… 로 바뀜 → 영구 ID로 취급 금지)
+  const isTempKey = (id) => /^(local-reply|wrapper#)/i.test(String(id || ""));
+  const isVolatileId = (id) => !id || /PENDING/i.test(id) || isTempKey(id);
 
   // =====================================================================
   // 1) 대화 병합
@@ -114,12 +116,12 @@
       if (resolved[i]) return;
       const arr = pool.get(fingerprint(lm));
       if (!arr) return;
-      const idx = arr.findIndex((s) => !used.has(s.id) && (isVolatileId(s.sourceId) || isVolatileId(lm.id)));
+      const idx = arr.findIndex((s) => !used.has(s.id) && (isVolatileId(s.sourceId) || (!isTempKey(lm.id) && isVolatileId(lm.id))));
       if (idx === -1) return;
       const [s] = arr.splice(idx, 1);
       resolved[i] = s;
       used.add(s.id);
-      if (lm.id) { s.sourceId = lm.id; }
+      if (lm.id && s.sourceId !== lm.id) { s.sourceId = lm.id; stats.rekeyed += 1; } // 임시 키 → 실제 ID 전환 (같은 메시지, 분석 상태 유지)
     });
 
     if (result.length && loaded.length && !resolved.some(Boolean)) return false; // 순서 기준 없음
@@ -175,7 +177,7 @@
   function mergeConversation(stored, loaded, { roomId, title, now }) {
     const conv = migrateConversation(stored ? clone(stored) : emptyConversation(roomId, title));
     if (title) conv.title = title;
-    const stats = { added: 0, edited: 0, editedIds: [], addedIds: [], unplaced: 0 };
+    const stats = { added: 0, edited: 0, editedIds: [], addedIds: [], unplaced: 0, rekeyed: 0 };
 
     let placed = placeLoaded(conv, loaded, now, stats);
     if (!placed) {
@@ -218,7 +220,7 @@
   const api = {
     LIM,
     norm, clip, clone, uniq, // 분석 파일(analysisPrompt/analysisResult) 공유 도우미
-    nameKey, characterIdFor, fingerprint, isVolatileId,
+    nameKey, characterIdFor, fingerprint, isVolatileId, isTempKey,
     emptyConversation, mergeConversation, migrateConversation, pendingMessages, countStatuses, retryFailed, statusOf, setStatus, STATUSES,
   };
   if (typeof module !== "undefined" && module.exports) {

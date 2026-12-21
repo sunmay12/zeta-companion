@@ -16,6 +16,7 @@
   //  - chat-bottom-dock / composer-input-box: 입력창·전송 버튼
   //  - message-loading / loading-dots: 로딩 표시
   const GUIDE_KEY = "first-guide";
+  const PENDING_USER_KEY = "pending-user-message"; // 사용자 다음 입력 대기 칸 (data-key) — 메시지 아님
 
   const NON_MESSAGE =
     '[data-key="first-guide"], [data-testid="chat-bottom-dock"], [data-testid="composer-input-box"], [data-testid="message-loading"], [data-testid="loading-dots"]';
@@ -132,6 +133,7 @@
     for (const chat of allChats) {
       if (chat.closest(SELECTORS.row)) continue;
       const wrapper = chat.closest("[data-index]");
+      if (wrapper && wrapper.getAttribute("data-key") === PENDING_USER_KEY) continue; // 다음 사용자 입력 대기 칸: 실제 메시지 아님
       if (wrapper && !looseWrappers.includes(wrapper)) looseWrappers.push(wrapper);
     }
 
@@ -241,8 +243,10 @@
         const n = Number(raw);
         const dk = el.getAttribute("data-key");
         const innerRow = el.querySelector(SELECTORS.row);
+        const rowIds = [...new Set(queryAll([el], SELECTORS.row).map((r) => r.id).filter(Boolean))]; // 한 래퍼 안 모든 메시지 행 id (슬라이드 변형 등)
         let kind = "other";
         if (dk === GUIDE_KEY) kind = "guide";
+        else if (dk === PENDING_USER_KEY) kind = "pending"; // 번호 칸은 있지만 메시지 아님
         else if (el.closest(NON_MESSAGE)) kind = "loading";
         else if (innerRow || el.querySelector(SELECTORS.body)) kind = "message";
         else if (el.querySelector(LOADING_SEL)) kind = "loading";
@@ -251,7 +255,9 @@
           key: dk || innerRow?.id || null,
           kind,
           rowId: innerRow?.id || null,
-          mismatch: !!(dk && innerRow && innerRow.id !== dk),
+          rowIds,
+          // 참고용: 바깥 data-key와 안쪽 row.id는 서로 다른 식별자일 수 있어 실패 사유가 아님 (진단 기록만)
+          mismatch: !!(dk && innerRow && !rowIds.includes(dk)),
         };
       });
 
