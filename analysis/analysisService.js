@@ -280,7 +280,7 @@
       const settings = await store.getSettings(area);
       const g = gate(settings);
       if (g) { await emit(roomId); return { ingest: stats, skipped: g }; }
-      if (settings.autoAnalyze === false) { await emit(roomId); return { ingest: stats, skipped: "AUTO_OFF" }; } // 자동 분석 끔 → 저장만, 분석은 '지금 분석하기'
+      if (settings.autoAnalyze === false) { await emit(roomId); return { ingest: stats, skipped: "AUTO_OFF" }; } // 자동 분석 끔 → 저장만, 분석은 메인 버튼 'AI 분석하기'
       const result = await run(roomId);
       return { ingest: stats, ...result };
     }

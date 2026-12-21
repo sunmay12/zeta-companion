@@ -23,8 +23,7 @@
 
   async function addIndex(roomId, area) {
     const idx = (await area.get(INDEX))[INDEX] || [];
-    if (!idx.includes(roomId)) 
-      await area.set({ [INDEX]: [...idx, roomId] });
+    if (!idx.includes(roomId)) await area.set({ [INDEX]: [...idx, roomId] });
   }
 
   async function listMetas(area = defArea()) {
@@ -51,15 +50,12 @@
         const sig = `${ids.length}:${last}:${JSON.stringify(patch)}`;
         if (!force && !fresh.length && sig === lastSig) return false;
         const sets = {};
-        for (let i = 0; i < fresh.length; i += CHUNK) 
-          sets[K.chunk(nChunks + Math.floor(i / CHUNK))] = fresh.slice(i, i + CHUNK);
+        for (let i = 0; i < fresh.length; i += CHUNK) sets[K.chunk(nChunks + Math.floor(i / CHUNK))] = fresh.slice(i, i + CHUNK);
         const addChunks = Math.ceil(fresh.length / CHUNK);
-        if (fresh.length || force || ids.length !== saved.size) 
-          sets[K.order] = ids;
+        if (fresh.length || force || ids.length !== saved.size) sets[K.order] = ids;
         sets[K.meta] = { v: 1, ...base, roomId, ...patch, count: ids.length, lastKey: last, nChunks: nChunks + addChunks, updatedAt: Date.now() };
         await area.set(sets); // 한 번의 set → 메시지·순서·메타가 함께 반영
-        for (const m of fresh) 
-          saved.add(idOf(m));
+        for (const m of fresh) saved.add(idOf(m));
         nChunks += addChunks; lastSig = sig;
         await addIndex(roomId, area);
         return true;
@@ -76,9 +72,7 @@
     const want = [K.order, ...Array.from({ length: n }, (_, i) => K.chunk(i))];
     const got = await area.get(want);
     const byId = new Map();
-    for (let i = 0; i < n; i++) 
-      for (const m of got[K.chunk(i)] || []) 
-        byId.set(idOf(m), m);
+    for (let i = 0; i < n; i++) for (const m of got[K.chunk(i)] || []) byId.set(idOf(m), m);
     const messages = (got[K.order] || []).map((id) => byId.get(id)).filter(Boolean);
     return { meta, messages, ids: new Set(byId.keys()), nChunks: n };
   }

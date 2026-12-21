@@ -18,6 +18,7 @@
     userState: "zeta-companion/user-profile-state",
     userRead: "zeta-companion/user-profile-read",
     userClose: "zeta-companion/user-profile-close",
+    chatRead: "zeta-companion/chat-profile-read",
   };
 
   const READ_TIMEOUT_MS = 4000;
@@ -409,6 +410,44 @@
     await saveOutcome(out);
   }
 
+  // ---------- 대화 프로필 메뉴로 '실제 선택된' 내 프로필 확인 (이름 숨김 대응) ----------
+  // 대화 불러오기 직후 한 번 (analysisUi.onConversationLoaded). 실패·미선택이면 아무것도 안 바꿈 = 기존 로직 그대로(fallback)
+  // 반환 { status } — found / not_selected / ambiguous / no-menu / skipped / error ...
+  const CHAT_PROFILE_TIMEOUT_MS = 4000;
+  const CHAT_PROFILE_MIN_GAP_MS = 20000; // 같은 방 연속 호출 간격 (메뉴 반복 열기 방지)
+  const chatProfileLast = new Map();
+  async function collectChatProfile(conversation) {
+    try {
+      const meta = conversation?.meta || {};
+      const roomId = ZetaStore.roomIdFromUrl(meta.tabUrl);
+      if (!roomId || !Number.isInteger(meta.tabId) || isBusy()) return { status: "skipped" };
+      if (Date.now() - (chatProfileLast.get(roomId) || 0) < CHAT_PROFILE_MIN_GAP_MS) return { status: "skipped" };
+      chatProfileLast.set(roomId, Date.now());
+      const tab = await chrome.tabs.get(meta.tabId).catch(() => null);
+      if (!tab || ZetaStore.roomIdFromUrl(tab.url) !== roomId) return { status: "skipped" }; // 방이 바뀜
+      const frameIds = await injectProfileFrames(meta.tabId);
+      const order = [meta.frameId, ...frameIds.filter((f) => f !== meta.frameId)].filter((f) => Number.isInteger(f));
+      let res = null;
+      for (const frameId of order) {
+        const r = await sendToFrame(meta.tabId, frameId, { type: MSG.chatRead, requestId: crypto.randomUUID(), timeoutMs: CHAT_PROFILE_TIMEOUT_MS }, CHAT_PROFILE_TIMEOUT_MS + 4000);
+        if (r.ok && r.status === "no-menu") continue; // 이 프레임엔 채팅 메뉴 없음 → 다음 프레임
+        res = r;
+        break;
+      }
+      if (!res?.ok || res.status !== "found" || !res.profile?.name) return { status: res?.ok ? res.status : "error" };
+      const cur = await chrome.tabs.get(meta.tabId).catch(() => null);
+      if (!cur || ZetaStore.roomIdFromUrl(cur.url) !== roomId) return { status: "skipped" };
+      view.room = await ZetaStore.updateRoom(roomId, (r) => {
+        r.userProfile = ZetaStore.applyChatProfile(r.userProfile, res.profile, nowIso());
+        return r;
+      });
+      view.roomId = roomId;
+      return { status: "found", name: res.profile.name };
+    } catch {
+      return { status: "error" };
+    }
+  }
+
   // ---------- 저장 도우미 ----------
   async function persist(roomId, mutate) {
     try {
@@ -566,6 +605,7 @@
   function setLoadButton(disabled) {
     const b = document.getElementById("load-chat");
     if (b) b.disabled = disabled;
+    window.ZetaAnalysis?.updateMainButton?.(); // 문구·활성 상태는 메인 버튼 모델이 결정
   }
 
   // ---------- 상단 상태줄에도 한 줄 ----------
@@ -845,6 +885,7 @@
 
   window.ZetaCharacters = {
     collect,
+    collectChatProfile,
     isBusy,
     isReal: () => view.realMode,
     refresh: refreshFromStorage,

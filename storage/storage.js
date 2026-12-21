@@ -182,6 +182,29 @@
     return { ...base, collection: makeCollection(state, { lastAttemptAt: now, error: opts.state === STATES.NOT_AVAILABLE ? null : err, attempts, triedRows: tried }) };
   }
 
+  // ---------- 대화 프로필 메뉴에서 읽은 '실제 선택된 프로필' ----------
+  // 이름·설명·유형은 이 값이 기준 (이름을 숨겨 말풍선에 이름이 없어도 확정). 이미지는 말풍선에서 이미 확인된 같은 이름 이미지가 있으면 유지(기존 주인공 이미지 로직과 충돌 방지)
+  // 빈 이름이면 변경 없음. 설명이 비면 같은 이름의 기존 설명 유지
+  function applyChatProfile(existing, { name, description, image, type, typeLabel }, now) {
+    const nm = String(name || "").trim();
+    if (!nm) return existing || null;
+    const sameName = !!existing?.name && normalizeName(existing.name) === normalizeName(nm);
+    const prev = existing?.collection || {};
+    const keepImg = sameName && existing.image ? existing.image : null;
+    const img = keepImg || image || null;
+    const desc = String(description || "").trim() || (sameName ? existing.originalProfile?.description : "") || "";
+    return {
+      ...(existing || {}),
+      name: nm,
+      nameKey: normalizeName(nm),
+      image: img,
+      imageKey: keepImg ? existing.imageKey ?? imageKeyOf(keepImg) : image ? imageKeyOf(image) : null,
+      updatedAt: now,
+      originalProfile: { description: desc, title: nm, source: "zeta-chat-profile", extractedAt: now, ...(type ? { profileType: type } : {}), ...(typeLabel ? { profileTypeLabel: typeLabel } : {}), ...(image ? { image } : {}) },
+      collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts: (prev.attempts || 0) + 1, triedRows: [] }),
+    };
+  }
+
   // 수집 필요? force / 처음 / 실패(재시도 가능) / 갱신 실패 기록. NOT_AVAILABLE(미선택 확인)·성공은 자동 재시도 안 함
   function needsUserCollection(up, force) {
     if (force) return true;
@@ -386,7 +409,7 @@
   const api = {
     SCHEMA_VERSION, KEY_PREFIX, StorageError, STATES, RETRYABLE, TRIED_ROWS_MAX, stateForErrorCode, makeCollection,
     normalizeName, characterIdFor, imageKeyOf, roomIdFromUrl,
-    isDefaultImage, deriveCandidates, deriveUserProfile, mergeUserProfile, applyUserProfile, applyUserFailure, needsUserCollection, emptyAnalysis, newRecord, touchCharacter, applyProfile, applyFailure, needsCollection, migrateRecord,
+    isDefaultImage, deriveCandidates, deriveUserProfile, mergeUserProfile, applyUserProfile, applyUserFailure, applyChatProfile, needsUserCollection, emptyAnalysis, newRecord, touchCharacter, applyProfile, applyFailure, needsCollection, migrateRecord,
     emptyRoom, roomKey, loadRoom, updateRoom,
   };
 

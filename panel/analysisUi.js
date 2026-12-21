@@ -16,9 +16,12 @@
   async function getProfiles(roomId) {
     try {
       const room = await ZetaStore.loadRoom(roomId);
-      return Object.values(room.characters)
+      const list = Object.values(room.characters)
         .filter((c) => c.originalProfile?.description)
         .map((c) => ({ name: c.name, description: c.originalProfile.description }));
+      const up = room.userProfile; // 주인공 설명도 분석에 전달 (이미 같은 이름이 있으면 중복 추가 안 함)
+      if (up?.name && up.originalProfile?.description && !list.some((p) => nameKey(p.name) === nameKey(up.name))) list.push({ name: up.name, description: up.originalProfile.description });
+      return list;
     } catch {
       return [];
     }
@@ -35,6 +38,7 @@
   async function currentRoomId() {
     try {
       const tab = await getActiveTab();
+      view.tabTitle = tab?.title || "";
       return tab && isZetaUrl(tab.url) ? ZetaStore.roomIdFromUrl(tab.url) : null;
     } catch {
       return null;
@@ -116,7 +120,9 @@
 
   function renderAll() {
     renderSettingsChip();
+    renderRoomTitle();
     renderStatus();
+    updateMainButton();
     renderStoryTab();
     renderRelationsTab();
     if (window.ZetaCharacters?.rerender) window.ZetaCharacters.rerender();
@@ -157,38 +163,42 @@
     const box = $("ai-status");
     if (!box) return;
     box.replaceChildren();
-    const st = view.status;
-    let chip = "분석 대기", kind = "idle", text = "'대화 분석하기'를 누르면 대화를 불러와 분석해요.";
-    let tech = ""; // 개발자 정보로만 표시할 원문 오류
-    const actions = [];
-    if (view.error) { chip = "분석 실패"; kind = "error"; text = "분석 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."; tech = view.error; }
-    else if (st) {
-      const pend = st.pending ? ` (새 대화 ${st.pending}개 대기)` : "";
-      if (st.state === "analyzing") {
-        const p = st.progress;
-        chip = "분석 중"; kind = "busy";
-        text = p ? `대화를 분석하고 있어요… (${p.done}/${p.total})` : "대화를 분석하고 있어요…";
-      }
-      else if (st.state === "setup") { chip = "설정 필요"; kind = "idle"; text = `${SETUP_TEXT[st.reason]}${pend}`; actions.push(["설정 열기", openSettings]); }
-      else if (st.state === "failed") { chip = "분석 실패"; kind = "error"; text = `분석을 마치지 못했어요.${pend} 이미 분석한 내용은 그대로이고, 이어서 분석할 수 있어요.`; tech = st.error?.message || "알 수 없는 오류"; actions.push(["이어서 분석", runNow]); }
-      else if (st.state === "new-messages") { chip = "새 대화"; kind = "warn"; text = `${st.mode === "initial" ? "아직 분석하지 않은 대화가 있어요." : `새 대화 ${st.pending}개를 분석할 수 있어요.`}`; actions.push(["지금 분석하기", runNow]); }
-      else if (st.state === "collection-incomplete") { chip = "수집 미완료"; kind = "warn"; text = "대화를 처음부터 끝까지 확인하지 못해서 분석하지 않았어요. 전체 수집이 끝나면 분석해요."; }
-      else if (st.state === "done") { chip = "분석 완료"; kind = "ok"; text = "최신 대화까지 분석했어요."; }
-      if (st.counts?.failed && st.state !== "analyzing") actions.push(["실패한 부분 다시 분석", retryFailed]);
-      if (st.hasAnalysis && st.state !== "analyzing") actions.push(["분석 초기화", resetAnalysis, true]);
+    const st = view.status, cp = view.cp;
+    const S = typeof state !== "undefined" ? state : {};
+    let chip = "", kind = "idle", text = "", tech = "";
+    const paused = !!(cp && window.ZetaCollectStore && window.ZetaCollectStore.RESUMABLE.includes(cp.state) && cp.count > 0);
+    const setupNeeded = st?.state === "setup" && (st.pending > 0 || !hasAnalysis());
+    if (view.error) { chip = "분석 실패"; kind = "error"; text = "분석이 중단됐어요. 기존 결과는 유지되어 있어요."; tech = view.error; }
+    else if (S.loading) { chip = "수집 중"; kind = "busy"; text = "대화를 불러오고 있어요."; }
+    else if (st?.state === "analyzing") {
+      const p = st.progress;
+      chip = "분석 중"; kind = "busy";
+      text = `AI가 대화를 분석하고 있어요.${p ? ` (${p.done}/${p.total})` : ""}`;
     }
-    if (chip === "분석 대기" && !actions.length && !tech) return; // 할 말 없는 대기 상태는 표시 안 함 (메인 버튼이 안내)
-    const left = el("div", "ai-status-main");
-    left.append(el("span", `status-chip is-${kind}`, chip), el("span", "ai-status-text", text));
-    box.append(left);
+    else if (paused || st?.state === "collection-incomplete") { chip = "수집 중단"; kind = "warn"; text = "수집이 일시 중단됐어요."; tech = cp?.reason || st?.sync?.reason || ""; }
+    else if (setupNeeded) { chip = "설정 필요"; kind = "idle"; text = "AI 분석을 사용하려면 설정이 필요해요."; }
+    else if (st?.state === "failed") { chip = "분석 실패"; kind = "error"; text = "분석이 중단됐어요. 기존 결과는 유지되어 있어요."; tech = st.error?.message || "알 수 없는 오류"; }
+    else if (st?.state === "new-messages") {
+      if (st.mode === "initial") { chip = "대화 수집 완료"; kind = "ok"; text = "AI 분석을 시작할 수 있어요."; }
+      else { chip = "새 대화"; kind = "warn"; text = `새 대화 ${st.pending}개가 있어요.`; }
+    }
+    else if (st && (st.state === "done" || st.state === "setup")) { chip = "분석 완료"; kind = "ok"; }
+
+    const sync = st?.sync || {};
+    if (!chip) return; // 할 말 없는 상태는 표시 안 함
+
+    if (chip) {
+      const left = el("div", "ai-status-main");
+      left.append(el("span", `status-chip is-${kind}`, chip));
+      if (text) left.append(el("span", "ai-status-text", text));
+      box.append(left);
+    }
     if (tech) box.append(el("div", "ai-tech dev-only", tech));
 
     if (st?.counts?.total) {
       const c = st.counts;
-      const sync = st.sync || {};
-      // 사용자용: 불러오기가 불완전하거나 분석에서 뺀 것이 있을 때만 알림
+      // 사용자용: 분석에서 뺀 것이 있을 때만 알림
       const notes = [];
-      if (!sync.initialCollectionCompleted) notes.push(sync.lastCollectionComplete === false ? `대화를 처음부터 다 불러오지 못했어요. (${reasonText(sync.reason)})` : "아직 대화를 처음부터 불러오지 않았어요. '대화 불러오기'를 누르면 처음부터 불러와요.");
       if (st.unplaced) notes.push(`순서를 확인하지 못한 대화 ${st.unplaced}개는 분석에서 뺐어요.`);
       if (st.reviewItems) notes.push(`수정된 대화에 기댄 분석 ${st.reviewItems}건은 다시 확인이 필요해요.`);
       if (st.warnings && (st.state === "done" || st.state === "new-messages")) notes.push(`근거를 찾지 못한 항목 ${st.warnings}개는 저장하지 않았어요.`);
@@ -204,19 +214,19 @@
       if (c.failed) line.append(el("span", "bad", `실패 ${c.failed}`));
       line.append(el("span", sync.initialCollectionCompleted ? "ok" : "warn", sync.initialCollectionCompleted ? "전체 수집 완료(처음까지 확인)" : `전체 수집 미확인 (${sync.reason || "-"})`));
       box.append(line);
-      if (sync.initialCollectionCompleted) actions.push(["전체 다시 확인", requestFullScan, true]);
-      else if (sync.lastCollectionComplete === false) actions.push(["처음부터 다시 불러오기", requestFullScan]);
     }
-    if (actions.length) {
-      const row = el("div", "ai-status-actions");
-      for (const [label, fn, ghost] of actions) {
-        const b = el("button", `btn btn-small${ghost ? " btn-ghost" : ""}`, label);
-        b.type = "button";
-        b.addEventListener("click", fn);
-        row.append(b);
-      }
-      box.append(row);
-    }
+  }
+
+  // 현재 대화방 이름 (저장된 제목 → 탭 제목)
+  function renderRoomTitle() {
+    const t = $("room-title");
+    if (!t) return;
+    const raw = (view.conv?.title || view.tabTitle || "").trim();
+    const name = raw.split(/\s+[|\-–·]\s+/)[0].trim() || (view.roomId ? "현재 대화방" : "");
+    t.textContent = view.roomId ? name : "";
+    t.hidden = !view.roomId;
+    const es = $("empty-state");
+    if (es) es.textContent = !view.roomId ? "제타 채팅방을 열면 대화를 불러올 수 있어요." : (view.conv?.messages?.length || 0) > 0 ? "" : "대화를 불러와 주세요."; // 수집분이 있으면 상태 줄이 안내
   }
 
   async function retryFailed() {
@@ -232,6 +242,101 @@
     const r = await service.run(view.roomId).catch((e) => ({ error: { message: e.message } }));
     if (r?.error && !["DISABLED", "NO_CONSENT", "NO_KEY"].includes(r.error.code)) view.error = null;
     await refresh();
+  }
+
+  // ---------- 메인 버튼: 수집·분석 상태에 따라 문구/동작 결정 (동작은 기존 함수 재사용) ----------
+  // action: load(수집·runLoad) / analyze(runNow) / retry(retryFailed) / none
+  function mainModel(cp) {
+    const st = view.status;
+    const S = typeof state !== "undefined" ? state : {};
+    const cs = window.ZetaCollectStore;
+    const fresh = (ms) => cp && Date.now() - (cp.updatedAt || 0) < ms;
+    if (S.loading) return { label: "대화 불러오는 중...", action: "none", disabled: true }; // B
+    if (window.ZetaCharacters?.isBusy?.()) return { label: "인물 정보 정리 중...", action: "none", disabled: true };
+    if (view.working || st?.state === "analyzing") return { label: "AI 분석 중...", action: "none", disabled: true }; // C
+    if (S.pipelineBusy) return { label: "인물 정보 정리 중...", action: "none", disabled: true }; // 프로필→분석 사이 틈
+    // 패널이 없는 동안 진행·완료된 수집(복구 대기 중)도 불러오는 중으로 표시
+    if (cp && ((["running", "verifying"].includes(cp.state) && fresh(8000)) || (cp.state === "complete" && fresh(15000))))
+      return { label: "대화 불러오는 중...", action: "none", disabled: true };
+    if (cp && cs && cs.RESUMABLE.includes(cp.state) && cp.count > 0) return { label: "대화 이어서 불러오기", action: "load", disabled: false }; // G (체크포인트)
+    if (st?.state === "collection-incomplete") return { label: "대화 다시 불러오기", action: "load", disabled: false }; // G
+    if (st?.state === "setup" && (st.pending > 0 || !hasAnalysis())) return { label: "AI 설정하기", action: "settings", disabled: false }; // 설정 필요 (분석 완료와 구분)
+    if (st?.state === "failed" || (view.error && st?.pending > 0)) return { label: "이어서 분석하기", action: "retry", disabled: false }; // H
+    if (st?.state === "new-messages") return st.mode === "initial" ? { label: "AI 분석하기", action: "analyze", disabled: false } : { label: "새 대화 분석하기", action: "analyze", disabled: false }; // D / E
+    if (st && (st.state === "done" || st.state === "setup")) return { label: "대화 새로 불러오기", action: "load", disabled: false }; // F
+    return { label: "대화 불러오기", action: "load", disabled: false }; // A
+  }
+
+  // ---------- 대화 및 분석 관리 (작은 텍스트 + 팝오버). 실행 함수는 기존 것을 그대로 재사용 ----------
+  let manageBound = false;
+  function setManageOpen(open) {
+    const menu = $("manage-menu"), tg = $("manage-toggle");
+    if (!menu || !tg) return;
+    menu.hidden = !open;
+    tg.setAttribute("aria-expanded", String(open));
+  }
+  function renderManage(m) {
+    const wrap = $("manage"), menu = $("manage-menu");
+    if (!wrap || !menu) return;
+    const S = typeof state !== "undefined" ? state : {};
+    wrap.hidden = !view.roomId;
+    if (!view.roomId) { setManageOpen(false); return; }
+    const st = view.status;
+    const hasConv = (view.conv?.messages?.length || 0) > 0;
+    const hasCp = !!(view.cp && view.cp.count > 0);
+    const busy = !!(m && m.disabled) || !!S.loading;
+    const items = [];
+    if (m && m.action === "settings" && hasConv) // AI 설정이 필요한 동안에도 재수집 가능
+      items.push({ name: "대화 새로 불러오기", desc: "새 메시지를 확인하고 대화를 다시 불러와요.", off: busy, run: () => { const b = $("load-chat"); if (b && !b.disabled) { b.dataset.action = "load"; b.click(); } } });
+    items.push({ name: "전체 다시 확인", desc: "저장된 대화를 처음부터 다시 확인하고 전체 수집 상태를 갱신해요.", off: busy || !hasConv, run: requestFullScan });
+    items.push({ name: "처음부터 다시 불러오기", desc: "수집 중간 저장분을 지우고 대화를 처음부터 다시 불러와요.", off: busy || !(hasConv || hasCp),
+      run: () => { if (window.confirm("수집 중간 저장분을 지우고 대화를 처음부터 다시 불러올까요?\n(이미 저장된 대화와 AI 분석 결과는 지우지 않아요.)")) requestFullScan(); } });
+    items.push({ name: "분석 초기화", desc: "AI 분석 결과를 지워요. 불러온 대화는 그대로예요.", off: busy || !(st?.hasAnalysis), danger: true, run: resetAnalysis });
+    menu.replaceChildren();
+    for (const it of items) {
+      const b = el("button", `manage-item${it.danger ? " is-danger" : ""}`);
+      b.type = "button"; b.setAttribute("role", "menuitem"); b.disabled = !!it.off;
+      b.append(el("span", "manage-name", it.name), el("span", "manage-desc", it.desc));
+      b.addEventListener("click", () => { setManageOpen(false); it.run(); });
+      menu.append(b);
+    }
+    if (!manageBound) {
+      manageBound = true;
+      $("manage-toggle").addEventListener("click", (e) => { e.stopPropagation(); setManageOpen($("manage-menu").hidden); });
+      document.addEventListener("click", (e) => { if (!$("manage").contains(e.target)) setManageOpen(false); });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("manage-menu").hidden) { setManageOpen(false); $("manage-toggle").focus(); } });
+    }
+  }
+
+  let mainSeq = 0;
+  async function updateMainButton() {
+    const btn = $("load-chat");
+    if (!btn) return;
+    const seq = ++mainSeq;
+    let cp = null;
+    try { if (view.roomId && window.ZetaCollectStore) cp = await window.ZetaCollectStore.loadMeta(view.roomId); } catch { /* 체크포인트 못 읽음 → 없음으로 */ }
+    if (seq !== mainSeq) return; // 더 최신 갱신이 있음
+    const prev = view.cp;
+    view.cp = cp;
+    if ((prev && prev.state) !== (cp && cp.state) || (prev && prev.count) !== (cp && cp.count) || (typeof state !== "undefined" && view.shownLoading !== !!state.loading)) { view.shownLoading = typeof state !== "undefined" && !!state.loading; renderRoomTitle(); renderStatus(); } // 수집 상태가 바뀌면 상태 줄도 갱신
+    const m = mainModel(cp);
+    btn.textContent = m.label;
+    btn.dataset.action = m.action;
+    btn.disabled = m.disabled;
+    btn.hidden = !view.roomId; // 채팅방 밖에서는 메인 버튼을 숨김 (불러올 대상이 없음)
+    renderManage(m);
+  }
+
+  // 분석 시작·재시도 (연타해도 한 번만)
+  async function analyzeNow() {
+    if (view.working || view.status?.state === "analyzing") return;
+    view.working = true; updateMainButton();
+    try { await runNow(); } finally { view.working = false; updateMainButton(); }
+  }
+  async function retryNow() {
+    if (view.working || view.status?.state === "analyzing") return;
+    view.working = true; updateMainButton();
+    try { await retryFailed(); } finally { view.working = false; updateMainButton(); }
   }
 
   async function resetAnalysis() {
@@ -263,6 +368,8 @@
     $("ai-auto").checked = s?.autoAnalyze !== false;
     const hint = $("auto-hint");
     if (hint) hint.hidden = !(s && s.autoAnalyze === false);
+    const ad = $("ai-auto-desc"); // 아직 쓸 수 없는 상태면 그대로 알림
+    if (ad) ad.textContent = g === "DISABLED" ? "AI 분석 사용을 켜면 쓸 수 있어요." : g ? "API Key 등록과 동의를 마치면 쓸 수 있어요." : "켜면 대화를 불러온 뒤 바로 분석해요.";
   }
 
   const msg = (text, kind = "") => { const m = $("ai-settings-msg"); m.textContent = text; m.className = `ai-msg${kind ? ` is-${kind}` : ""}`; };
@@ -308,7 +415,7 @@
     });
 
     $("ai-auto").addEventListener("change", async (ev) => {
-      try { await window.AiStore.saveSettings({ autoAnalyze: ev.target.checked }); msg(ev.target.checked ? "자동 분석을 켰어요. 대화를 불러오면 바로 분석해요." : "자동 분석을 껐어요. 대화를 불러온 뒤 '지금 분석하기'로 분석해요.", "ok"); } catch (e) { msg(e.message, "error"); }
+      try { await window.AiStore.saveSettings({ autoAnalyze: ev.target.checked }); msg(ev.target.checked ? "자동 분석을 켰어요. 대화를 불러오면 바로 분석해요." : "자동 분석이 꺼졌어요. 대화를 불러온 뒤 메인 버튼의 'AI 분석하기'로 분석해요.", "ok"); } catch (e) { msg(e.message, "error"); }
       await refresh();
     });
 
@@ -391,15 +498,20 @@
     if (!roomId) { view.error = "채팅방 주소(/rooms/…)를 확인하지 못해서 분석할 수 없어요."; renderStatus(); return; }
     view.error = null;
     try { await saveUserProfile(roomId, conversation.messages); } catch { /* 이미지 저장 실패 무시 */ }
+    try { await window.ZetaCharacters?.collectChatProfile?.(conversation); } catch { /* 대화 프로필 메뉴 실패 → 기존 값 그대로 */ }
+    const myProfile = await loadUserProfile(roomId); // 이름을 숨긴 사용자 메시지에 실제 프로필 이름 부여 (AI가 'user persona'로 부르지 않게)
     try { await window.ZetaCharacters?.refresh?.(); } catch { /* 등장인물 탭 새로고침 실패 무시 */ } // 주인공 카드가 저장된 이미지를 바로 반영
-    const messages = (conversation.messages || []).map((m) => ({ id: m.id, type: m.type, speaker: m.speaker, content: m.content }));
+    const messages = (conversation.messages || []).map((m) => ({ id: m.id, type: m.type, speaker: m.type === "user" && !m.speaker && myProfile?.name ? myProfile.name : m.speaker, content: m.content }));
+    view.working = !!view.settings && view.settings.autoAnalyze !== false && !service.gate(view.settings); // 자동 분석 진행 중 표시
+    updateMainButton();
     try {
       await service.onConversationLoaded(roomId, { title: conversation.meta?.tabTitle || "", messages, collection: conversation.meta?.fullCollect });
     } catch (err) {
       view.error = err?.message || "분석 중 오류가 났어요.";
     }
+    view.working = false;
     await refresh();
-    mirrorToProfiles(roomId).catch(() => { }); // 기존 conversationAnalysis 구조와 호환되게 요약 복사 (실패 무시)
+    mirrorToProfiles(roomId).catch(() => {}); // 기존 conversationAnalysis 구조와 호환되게 요약 복사 (실패 무시)
   }
 
   // 3단계 캐릭터 레코드의 conversationAnalysis(AI 영역)에 요약 복사. originalProfile은 안 건드림
@@ -657,12 +769,13 @@
   document.addEventListener("DOMContentLoaded", async () => {
     service = buildService();
     window.ZetaAnalysis = {
-      onConversationLoaded, refresh, needsFullScan, requestFullScan,
+      onConversationLoaded, refresh, needsFullScan, requestFullScan, updateMainButton, analyzeNow, retryNow,
       hasAnalysis, hasData, renderStats, fillCharacterAnalysis, appendExtraCards,
       _view: view, _service: service,
     };
     await setupSettings();
     await refresh();
+    try { chrome.storage.onChanged.addListener((ch, area) => { if (area === "local" && Object.keys(ch).some((k) => /^zc:collect:[^:]+$/.test(k))) updateMainButton(); }); } catch { /* 변경 감지 불가 → 다른 갱신 시점에 반영 */ }
     try {
       chrome.tabs.onActivated.addListener(() => setTimeout(refresh, 150));
       chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url) setTimeout(refresh, 150); });

@@ -883,6 +883,7 @@ function setupChatLoader(activateTab) {
     state.collectLoaded = null;
     window.ZetaAnalysis?.renderStats?.();
     button.disabled = true;
+    window.ZetaAnalysis?.updateMainButton?.();
     setStatus(opts.attach ? "진행 중인 수집을 이어서 보여드릴게요…" : "불러오는 중…");
     let completedRoom = null;
     try {
@@ -915,7 +916,7 @@ function setupChatLoader(activateTab) {
       if (fc?.complete) completedRoom = roomId;
       if (fc?.complete && data.meta?.jobId) handledJobs.add(data.meta.jobId); // 완료 처리한 작업은 복구 때 다시 가져오지 않음 (중단된 작업은 같은 id로 재개되므로 제외)
       setStatus(
-        fc ? (fc.complete ? `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.` : `수집이 끝나지 않았어요 (${COLLECT_REASON[fc.reason] || "원인 불명"}). 모은 ${data.messages.length}개는 저장돼 있고, 다시 누르면 이어서 불러와요. 완료되기 전엔 분석하지 않아요.`)
+        fc ? (fc.complete ? `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.` : `모은 ${data.messages.length}개는 저장돼 있어요. (${COLLECT_REASON[fc.reason] || "원인 불명"})`)
            : `대화 ${data.messages.length}개를 불러왔어요.`,
         fc && !fc.complete ? "error" : "ok",
       );
@@ -936,12 +937,15 @@ function setupChatLoader(activateTab) {
       const fcDone = state.conversation?.meta?.fullCollect;
       if (state.conversation && !(fcDone && fcDone.complete !== true)) { // 수집 완료(또는 빠른 불러오기)일 때만 프로필·분석
         const conv = state.conversation;
+        state.pipelineBusy = true; // 프로필·분석이 끝날 때까지 메인 버튼 잠금
         const collecting = window.ZetaCharacters ? Promise.resolve(window.ZetaCharacters.collect(conv)).catch(() => {}) : Promise.resolve();
         collecting
           .then(() => (window.ZetaAnalysis ? window.ZetaAnalysis.onConversationLoaded(conv) : null))
           .then(() => finishCheckpoint(completedRoom))
-          .catch(() => {});
+          .catch(() => {})
+          .then(() => { state.pipelineBusy = false; window.ZetaAnalysis?.updateMainButton?.(); });
       }
+      window.ZetaAnalysis?.updateMainButton?.();
     }
   }
 
@@ -979,7 +983,7 @@ function setupChatLoader(activateTab) {
           await runLoad({ adopt: base });
         }
       } else if (CS().RESUMABLE.includes(cur.state)) {
-        setStatus(`수집이 멈춰 있어요 (${COLLECT_REASON[cur.reason] || "원인 불명"}). 모은 ${cur.count}개는 저장돼 있어요. '${button.textContent.trim()}'를 누르면 이어서 불러와요.`, "error");
+        setStatus(`모은 ${cur.count}개는 저장돼 있어요. (${COLLECT_REASON[cur.reason] || "원인 불명"})`, "error");
       }
     } catch (err) {
       console.debug("[Zeta Companion] 수집 상태 복구 실패:", err?.message);
@@ -1000,7 +1004,14 @@ function setupChatLoader(activateTab) {
     return false;
   }
 
-  button.addEventListener("click", () => runLoad());
+  // 메인 버튼: 상태에 따라 분석/재시도/불러오기 (문구·action은 analysisUi.updateMainButton이 결정)
+  button.addEventListener("click", () => {
+    const act = state.forceFull ? "load" : button.dataset.action;
+    if (act === "analyze") window.ZetaAnalysis?.analyzeNow();
+    else if (act === "retry") window.ZetaAnalysis?.retryNow();
+    else if (act === "settings") showSettings();
+    else if (act !== "none") runLoad();
+  });
   restoreCollect();
   let restoreTimer = null;
   const scheduleRestore = () => { clearTimeout(restoreTimer); restoreTimer = setTimeout(restoreCollect, 400); };

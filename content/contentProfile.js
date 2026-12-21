@@ -25,6 +25,7 @@
     userState: "zeta-companion/user-profile-state",
     userRead: "zeta-companion/user-profile-read",
     userClose: "zeta-companion/user-profile-close",
+    chatRead: "zeta-companion/chat-profile-read",
   };
 
   const norm = (s) => String(s ?? "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -212,17 +213,14 @@
     }
     if (rowKey) { // 지정 행 안에서만
       const wrapper = findRowWrapper(rowKey);
-      if (!wrapper) 
-        return fail("ROW_NOT_RENDERED", "그 메시지 행이 지금 화면(DOM)에 없어요.", { rowKey });
+      if (!wrapper) return fail("ROW_NOT_RENDERED", "그 메시지 행이 지금 화면(DOM)에 없어요.", { rowKey });
       const { btn, speakerFound } = findAvatarInRow(wrapper, name, imageKey);
-      if (!btn) 
-        return fail("AVATAR_NOT_IN_ROW", `이 메시지 행에서 '${name}'의 프로필 버튼을 찾지 못했어요.`, { rowKey, speakerFound });
+      if (!btn) return fail("AVATAR_NOT_IN_ROW", `이 메시지 행에서 '${name}'의 프로필 버튼을 찾지 못했어요.`, { rowKey, speakerFound });
       btn.click();
       return { ok: true, scope: "row" };
     }
     const btn = findAvatarButton(name, imageKey);
-    if (!btn) 
-      return fail("AVATAR_NOT_FOUND", `'${name}'의 프로필 버튼을 이 프레임에서 찾지 못했어요.`);
+    if (!btn) return fail("AVATAR_NOT_FOUND", `'${name}'의 프로필 버튼을 이 프레임에서 찾지 못했어요.`);
     btn.click();
     return { ok: true, scope: "screen" };
   }
@@ -230,16 +228,14 @@
   async function handleRead({ name, requestId, timeoutMs = 4000, linked = false }) {
     let exact = await waitFor(() => findPanelByTitle(name, linked), timeoutMs, requestId);
     if (!exact) {
-      if (cancelled.has(requestId)) 
-        return { ok: true, status: "cancelled" };
+      if (cancelled.has(requestId)) return { ok: true, status: "cancelled" };
       const others = findPanels();
       return others.length ? { ok: true, status: "mismatch", titles: others.map((p) => p.title) } : { ok: true, status: "none" };
     }
     if (exact.loose) {
       // 제목만 있고 설명 없음: 설명이 늦게 그려지는 중일 수 있어 잠깐 대기 후에도 없으면 '내용 빈 프로필'
       const strict = await waitFor(() => { const p = findPanelByTitle(name, linked); return p && !p.loose ? p : null; }, Math.min(timeoutMs, 1500), requestId);
-      if (!strict) 
-        return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
+      if (!strict) return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
       exact = strict;
     }
 
@@ -255,8 +251,7 @@
       // 펼침 확인: aria-expanded="true" / line-clamp 제거 / 글자 수 증가 중 하나
       const after = await waitFor(() => {
         const p = findPanelByTitle(name, linked);
-        if (!p) 
-          return null;
+        if (!p) return null;
         const t = findToggle(p);
         const ok =
           t?.getAttribute("aria-expanded") === "true" ||
@@ -275,8 +270,7 @@
 
     const finalText = readDescription(panel);
     const description = finalText.length >= before.length ? finalText : before; // 더 긴 쪽(안 잘린 쪽)
-    if (!description)
-      return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
+    if (!description) return fail("EMPTY_DESCRIPTION", "프로필 설명이 비어 있어요.", { title: exact.title });
     return { ok: true, status: "found", title: panel.title, matchedBy: norm(panel.title) === norm(name) ? "exact" : "prefix", description, hadToggle, expanded, isTop: window === window.top };
   }
 
@@ -431,5 +425,141 @@
     return fail("CLOSE_FAILED", "프로필 창이 닫혔는지 확인하지 못했어요.", { triedButton: !!btn });
   }
 
-  Object.assign(Z, { MSG_PROFILE, findRowWrapper, handleCancel, handleClose, handleOpen, handleRead, handleState, handleUserClose, handleUserRead, handleUserState });
+  // 대화 프로필 메뉴: [Open chat menu] → [대화 프로필] → 다이얼로그에서 '체크된' 프로필 읽기 → 닫기
+  // 이름·프로필을 숨겨도 제타가 가진 '실제 선택된 대화 프로필'을 얻는 경로. 추천/내 대화 프로필 양쪽 지원
+  // 규칙: 우리가 연 것만 닫음 · 이미 열린 메뉴/다이얼로그는 중복 열기 안 함 · 프로필 항목 클릭 절대 안 함(선택 변경 금지)
+  // UNVERIFIED(실제 Chrome): 메뉴 항목 요소 종류, 다이얼로그 닫기 방식, 체크 표시 위치(이미지 래퍼 안 가정 + 보조 판정)
+  const CHAT_MENU_BTN = 'button[aria-label="Open chat menu"]';
+  const CHAT_DIALOG = 'section[role="dialog"][aria-label="대화 프로필"]';
+  const CHAT_MENU_ITEM_TEXT = "대화 프로필";
+  const INTERACTIVE = 'button,[role="button"],[role="radio"],[role="option"],[role="menuitem"],a,li';
+
+  const findChatDialog = () => queryAll(collectRoots(), CHAT_DIALOG).find(isVisible) || null;
+  const findChatMenuBtn = () => queryAll(collectRoots(), CHAT_MENU_BTN).find(isVisible) || null;
+  // 메뉴 항목: '대화 프로필' 글자만 가진 요소(span)를 찾아 가장 가까운 버튼으로 올라감
+  // (실제 DOM: 버튼 안에 [대화 프로필] + [현재 프로필 이름 + 화살표] 가 함께 있어 버튼 전체 텍스트는 '대화 프로필김민이' → 전체 텍스트 비교 금지)
+  function findChatMenuItem() {
+    const own = (e) => norm([...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join(""));
+    for (const e of queryAll(collectRoots(), "span,p,div,button,a,li,[role=menuitem]")) {
+      if (own(e) !== norm(CHAT_MENU_ITEM_TEXT) || e.closest(CHAT_DIALOG) || e.closest(SELECTORS.body)) continue;
+      const item = e.closest('button,[role="menuitem"],[role="button"],a') || e;
+      if (isVisible(item)) return item;
+    }
+    return null;
+  }
+
+  const ownText = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+
+  // 다이얼로그 읽기: 이미지 단위로 항목 찾기 → 이름/설명/체크/영역
+  function readChatProfileDialog(dlg) {
+    const heads = [
+      { type: "recommended", label: USER_SECTION.recommended, el: leafWithText([dlg], USER_SECTION.recommended)[0] },
+      { type: "mine", label: USER_SECTION.mine, el: leafWithText([dlg], USER_SECTION.mine)[0] },
+    ].filter((h) => h.el);
+    const FOLLOW = Node.DOCUMENT_POSITION_FOLLOWING;
+    const sectionOf = (node) => {
+      let best = null;
+      for (const h of heads) if (h.el.compareDocumentPosition(node) & FOLLOW) best = !best || (best.el.compareDocumentPosition(h.el) & FOLLOW) ? h : best;
+      return best;
+    };
+    const seen = new Set();
+    const items = [];
+    for (const img of dlg.querySelectorAll("img")) {
+      let item = img.closest(INTERACTIVE);
+      if (!item || !dlg.contains(item) || item.querySelectorAll("img").length !== 1) {
+        item = img.parentElement;
+        while (item && item !== dlg && !(item.textContent.trim() && item.querySelectorAll("img").length === 1)) item = item.parentElement;
+        if (!item || item === dlg || item.querySelectorAll("img").length !== 1) continue;
+      }
+      if (seen.has(item)) continue;
+      seen.add(item);
+      const wrap = img.parentElement;
+      const texts = [...item.querySelectorAll("*")].filter((e) => ownText(e) && !wrap.contains(e) && !e.closest("svg"));
+      const leaves = texts.filter((e) => !texts.some((o) => o !== e && o.contains(e)));
+      if (!leaves.length) continue;
+      const inter = (n) => n.closest(INTERACTIVE);
+      const svgs = [...item.querySelectorAll("svg")].filter((sv) => inter(sv) === inter(img)); // 항목 안 별도 버튼(수정 등)의 아이콘 제외
+      const aria = (n) => n && (n.getAttribute("aria-checked") === "true" || n.getAttribute("aria-selected") === "true" || n.getAttribute("aria-pressed") === "true");
+      const absIcon = svgs.some((sv) => { const box = sv.parentElement; return box && box !== item && !box.contains(img) && sv.ownerDocument.defaultView.getComputedStyle(box).position === "absolute" && !box.textContent.trim(); });
+      const check = aria(item) || aria(img.closest("[aria-checked],[aria-selected],[aria-pressed]")) || svgs.some((sv) => wrap.contains(sv)) || absIcon;
+      const sec = sectionOf(item);
+      const src = img.getAttribute("src") || "";
+      items.push({
+        check, type: sec?.type || null, typeLabel: sec?.label || null,
+        name: leaves[0].textContent.trim(),
+        description: leaves.slice(1).map(textWithBreaks).filter(Boolean).join("\n"),
+        image: USER_DEFAULT_IMG.test(src) ? null : cleanImageUrl(img),
+      });
+    }
+    return { items, selected: items.filter((i) => i.check), hasHeads: heads.length };
+  }
+
+  const keyEsc = (doc) => {
+    const win = doc.defaultView;
+    const init = { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true };
+    const target = doc.activeElement || doc.body;
+    for (const type of ["keydown", "keyup"]) { target.dispatchEvent(new win.KeyboardEvent(type, init)); if (target !== doc) doc.dispatchEvent(new win.KeyboardEvent(type, init)); }
+  };
+
+  // 우리가 연 다이얼로그 닫기: 닫기 버튼 → Escape
+  async function closeChatDialog(timeoutMs = 1500) {
+    const dlg = findChatDialog();
+    if (!dlg) return true;
+    const btn = [...dlg.querySelectorAll('button,[role="button"]')].find((b) => isVisible(b) && !b.querySelector("img") && /^(close|닫기|닫음|dismiss)$/i.test((b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent || "").trim()));
+    if (btn) { btn.click(); if (await waitFor(() => !findChatDialog(), timeoutMs)) return true; }
+    keyEsc(dlg.ownerDocument);
+    return !!(await waitFor(() => !findChatDialog(), timeoutMs));
+  }
+
+  // 우리가 연 메뉴만 닫음: 다이얼로그를 열면 보통 메뉴는 자동으로 닫힘. 남아 있으면 Escape → 그래도 남으면 토글 버튼
+  async function closeChatMenu(trigger, timeoutMs = 800) {
+    const gone = () => !findChatMenuItem();
+    if (gone()) return true;
+    keyEsc((trigger || document.body).ownerDocument);
+    if (await waitFor(gone, timeoutMs)) return true;
+    const t = trigger && trigger.isConnected ? trigger : findChatMenuBtn();
+    if (t) t.click();
+    return !!(await waitFor(gone, timeoutMs));
+  }
+
+  // 반환 status: found / not_selected / ambiguous / no-menu(메뉴 버튼 없음) / no-item / no-dialog / error
+  async function handleChatProfileRead({ requestId, timeoutMs = 4000 } = {}) {
+    let openedMenu = false, openedDialog = false, trigger = null;
+    try {
+      let dlg = findChatDialog(); // 이미 열려 있으면 읽기만 (닫지도 않음)
+      if (!dlg) {
+        let item = findChatMenuItem(); // 이미 열린 메뉴면 다시 열지 않음
+        if (!item) {
+          trigger = findChatMenuBtn();
+          if (!trigger) return { ok: true, status: "no-menu", isTop: window === window.top };
+          trigger.click();
+          openedMenu = true;
+          item = await waitFor(findChatMenuItem, timeoutMs, requestId);
+          if (!item) return { ok: true, status: "no-item" };
+        }
+        item.click();
+        openedDialog = true;
+        dlg = await waitFor(findChatDialog, timeoutMs, requestId);
+        if (!dlg) return { ok: true, status: "no-dialog" };
+      }
+      // 체크가 늦게 그려질 수 있어 선택 항목이 보일 때까지 대기 (시간 초과 시 마지막 판단)
+      const hit = await waitFor(() => { const r = readChatProfileDialog(dlg); return r.selected.length ? r : null; }, Math.min(timeoutMs, 2500), requestId);
+      if (cancelled.has(requestId)) return { ok: true, status: "cancelled" };
+      const r = hit || readChatProfileDialog(dlg);
+      if (r.selected.length === 1) {
+        const { check, ...profile } = r.selected[0];
+        return { ok: true, status: "found", profile, isTop: window === window.top };
+      }
+      return { ok: true, status: r.selected.length > 1 ? "ambiguous" : "not_selected", itemCount: r.items.length };
+    } catch (err) {
+      return fail("CHAT_PROFILE_ERROR", "대화 프로필 메뉴를 읽는 중 오류가 났어요.", String(err?.message || err));
+    } finally {
+      try {
+        if (openedDialog) await closeChatDialog();
+        if (openedMenu || openedDialog) await closeChatMenu(trigger);
+      } catch { /* 닫기 실패는 읽은 결과를 버리지 않음 */ }
+    }
+  }
+
+  Object.assign(Z, { MSG_PROFILE, handleChatProfileRead, readChatProfileDialog, findRowWrapper, handleCancel, handleClose, handleOpen, handleRead, handleState, handleUserClose, handleUserRead, handleUserState });
 })();

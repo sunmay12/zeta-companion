@@ -21,8 +21,7 @@
     }
 
     async analyze(request, { apiKey, signal } = {}) {
-      if (!apiKey) 
-        throw new ProviderError("NO_API_KEY", "Gemini API Key가 없어요.");
+      if (!apiKey) throw new ProviderError("NO_API_KEY", "Gemini API Key가 없어요.");
       const { model, baseUrl, timeoutMs, maxOutputTokens, temperature } = this.cfg;
       const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
 
@@ -48,24 +47,18 @@
           signal: ctrl.signal,
         });
       } catch (err) {
-        if (timedOut) 
-          throw new ProviderError("TIMEOUT", "AI 응답이 너무 오래 걸려요.", { retryable: true });
-        if (err?.name === "AbortError") 
-          throw new ProviderError("UNKNOWN", "요청이 취소됐어요.");
+        if (timedOut) throw new ProviderError("TIMEOUT", "AI 응답이 너무 오래 걸려요.", { retryable: true });
+        if (err?.name === "AbortError") throw new ProviderError("UNKNOWN", "요청이 취소됐어요.");
         throw new ProviderError("NETWORK", "네트워크 오류로 AI에 연결하지 못했어요.", { retryable: true });
       } finally {
         clearTimeout(timer);
-        if (signal)
-          signal.removeEventListener("abort", onAbort);
+        if (signal) signal.removeEventListener("abort", onAbort);
       }
 
       let json = null;
-      try { 
-        json = await res.json(); 
-      } catch { /* JSON 아닐 수 있음 */ }
+      try { json = await res.json(); } catch { /* JSON 아닐 수 있음 */ }
 
-      if (!res.ok)
-        throw this.#httpError(res.status, json);
+      if (!res.ok) throw this.#httpError(res.status, json);
       return this.#parse(json, model);
     }
 
@@ -76,32 +69,26 @@
       if (reasons.includes("API_KEY_INVALID") || /API key not valid|API key expired/i.test(msg) || status === 401 || status === 403) {
         return new ProviderError("AUTH", "Gemini API Key가 올바르지 않거나 권한이 없어요.", { status });
       }
-      if (status === 429) 
-        return new ProviderError("RATE_LIMIT", "Gemini 사용량 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.", { status });
-      if (status === 404) 
-        return new ProviderError("MODEL_NOT_FOUND", "설정된 Gemini 모델을 찾을 수 없어요. (aiConfig.js의 모델명 확인)", { status });
-      if (status >= 500) 
-        return new ProviderError("SERVER", "Gemini 서버가 일시적으로 응답하지 못했어요.", { status, retryable: true });
+      if (status === 429) return new ProviderError("RATE_LIMIT", "Gemini 사용량 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.", { status });
+      if (status === 404) return new ProviderError("MODEL_NOT_FOUND", "설정된 Gemini 모델을 찾을 수 없어요. (aiConfig.js의 모델명 확인)", { status });
+      if (status >= 500) return new ProviderError("SERVER", "Gemini 서버가 일시적으로 응답하지 못했어요.", { status, retryable: true });
       return new ProviderError("BAD_REQUEST", `Gemini가 요청을 받아들이지 않았어요 (HTTP ${status}).`, { status });
     }
 
     #parse(json, model) {
       const block = json?.promptFeedback?.blockReason;
-      if (block) 
-        throw new ProviderError("BLOCKED", "AI가 이 대화를 처리하지 않았어요 (안전 정책).");
+      if (block) throw new ProviderError("BLOCKED", "AI가 이 대화를 처리하지 않았어요 (안전 정책).");
 
       const cand = json?.candidates?.[0];
       const reason = cand?.finishReason;
       if (reason && ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY"].includes(reason)) {
         throw new ProviderError("BLOCKED", "AI가 이 대화를 처리하지 않았어요 (안전 정책).");
       }
-      if (reason === "MAX_TOKENS") 
-        throw new ProviderError("TRUNCATED", "AI 응답이 길어서 잘렸어요.");
+      if (reason === "MAX_TOKENS") throw new ProviderError("TRUNCATED", "AI 응답이 길어서 잘렸어요.");
 
       // thought 파트 제외, 본문 텍스트만 합침
       const text = (cand?.content?.parts || []).filter((p) => !p.thought && typeof p.text === "string").map((p) => p.text).join("");
-      if (!text.trim()) 
-        throw new ProviderError("INVALID_JSON", "AI 응답이 비어 있어요.");
+      if (!text.trim()) throw new ProviderError("INVALID_JSON", "AI 응답이 비어 있어요.");
 
       let data;
       try {

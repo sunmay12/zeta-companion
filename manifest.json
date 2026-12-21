@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Zeta Companion",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "제타 플레이를 위한 AI 스토리 어시스턴트",
   "minimum_chrome_version": "114",
   "permissions": [

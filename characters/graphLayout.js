@@ -243,7 +243,7 @@
         const i = Math.floor(rnd() * g.length); let j = Math.floor(rnd() * g.length);
         if (i === j) continue;
         const a = g[i], b = g[j];
-        [a.x, b.x] = [b.x, a.x];[a.y, b.y] = [b.y, a.y];
+        [a.x, b.x] = [b.x, a.x]; [a.y, b.y] = [b.y, a.y];
         if (spacedOk(a) && spacedOk(b)) {
           const v = objective();
           if (v < cur - 1e-9 || (T > 0.5 && rnd() < Math.exp((cur - v) / T))) {
@@ -252,7 +252,7 @@
             continue;
           }
         }
-        [a.x, b.x] = [b.x, a.x];[a.y, b.y] = [b.y, a.y]; // 되돌리기
+        [a.x, b.x] = [b.x, a.x]; [a.y, b.y] = [b.y, a.y]; // 되돌리기
       }
       nodes.forEach((n, k) => { n.x = snap[k][0]; n.y = snap[k][1]; }); // 가장 좋았던 배치로 복원
     }
@@ -341,30 +341,30 @@
     let spread = 1, overlaps = 0, attempts = 0;
     let best = null;
     {
-      relax(260, spread);
-      if (mode === "all") swapSearch([nodes], 2500);
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const minY = Math.min(...nodes.map((n) => n.y - n.r));
-        for (const n of nodes) n.y += MARGIN + 8 - minY; // 위쪽 여백 확보
-        buildGeometry();
-        const res = placeLabels();
-        const hard = res.hard + countLineNodeHits(), soft = res.soft;
-        attempts = attempt + 1;
-        const score = hard * 1000 + soft * 10 + attempt * 0.1;
-        if (!best || score < best.score) best = { score, hard, soft, W, pos: nodes.map((n) => [n.x, n.y]), spread };
-        if (!hard && (!soft || attempt >= 3)) break;
-        spread += 0.18;
-        if (attempt >= 4) W += 40; // 세로 확장으로도 안 되면 가로 폭 조금씩 허용 (최대 약 +240)
-        relax(160, spread);
-        if (mode === "all") swapSearch([nodes], 1500);
-      }
-      if (best && best.score < Infinity && (best.pos.some(([x, y], i) => x !== nodes[i].x || y !== nodes[i].y) || best.W !== W)) {
-        nodes.forEach((n, i) => { n.x = best.pos[i][0]; n.y = best.pos[i][1]; });
-        W = best.W;
-        buildGeometry();
-        placeLabels();
-      }
-      overlaps = best ? best.hard : 0;
+    relax(260, spread);
+    if (mode === "all") swapSearch([nodes], 2500);
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const minY = Math.min(...nodes.map((n) => n.y - n.r));
+      for (const n of nodes) n.y += MARGIN + 8 - minY; // 위쪽 여백 확보
+      buildGeometry();
+      const res = placeLabels();
+      const hard = res.hard + countLineNodeHits(), soft = res.soft;
+      attempts = attempt + 1;
+      const score = hard * 1000 + soft * 10 + attempt * 0.1;
+      if (!best || score < best.score) best = { score, hard, soft, W, pos: nodes.map((n) => [n.x, n.y]), spread };
+      if (!hard && (!soft || attempt >= 3)) break;
+      spread += 0.18;
+      if (attempt >= 4) W += 40; // 세로 확장으로도 안 되면 가로 폭 조금씩 허용 (최대 약 +240)
+      relax(160, spread);
+      if (mode === "all") swapSearch([nodes], 1500);
+    }
+    if (best && best.score < Infinity && (best.pos.some(([x, y], i) => x !== nodes[i].x || y !== nodes[i].y) || best.W !== W)) {
+      nodes.forEach((n, i) => { n.x = best.pos[i][0]; n.y = best.pos[i][1]; });
+      W = best.W;
+      buildGeometry();
+      placeLabels();
+    }
+    overlaps = best ? best.hard : 0;
     }
 
     // ----- 마무리: 경로 문자열, 전체 크기 -----
