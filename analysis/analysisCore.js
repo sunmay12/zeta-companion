@@ -10,7 +10,10 @@
 
   const LIM = {
     name: 40, alias: 40, aliases: 6,
-    description: 400, trait: 120, action: 200, state: 200, conflict: 200,
+    description: 400, trait: 120, action: 200, state: 100, conflict: 200,
+    summary: 220, coreTrait: 100, keyAction: 120, roleReason: 100, coreTraits: 5, keyActions: 3,
+    title: 30, realName: 40, honorific: 20, honorifics: 6, nameCandidates: 3, appearText: 30, appearPerResponse: 8, appearPermanent: 12, appearTemporary: 6, appearHistory: 6,
+    relStatus: 20, relReason: 120, protagHistory: 8, identityLinks: 5, linkReason: 120,
     eventTitle: 60, eventDesc: 300, participants: 8,
     relType: 30, relDesc: 200,
     storySummary: 1500, storySituation: 600, storyChange: 200, storyChanges: 6,

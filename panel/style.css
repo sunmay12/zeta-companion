@@ -303,7 +303,7 @@ body:not(.dev-mode) .dev-only {
 
 .edge-line {
   fill: none;
-  stroke-width: 2;
+  stroke-width: var(--ew, 2);
   stroke-linecap: round;
   opacity: 0.85;
 }
@@ -1588,10 +1588,10 @@ details.evidence>summary {
 }
 
 .graph .edge.is-hl .edge-line {
-  stroke-width: 3;
   opacity: 1;
 }
 
+/* 굵기는 모두 동일 */
 .graph .edge-hit {
   fill: none;
   stroke: transparent;
@@ -1876,4 +1876,130 @@ html {
 
 #load-chat[hidden] {
   display: none;
+}
+
+/* ---------- 인물 검색·분류 탭 / 프로필 간소화 ---------- */
+.char-card[hidden] {
+  display: none;
+}
+
+.char-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.char-search {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.role-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.role-tab {
+  flex: 1;
+  padding: 5px 2px;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.role-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.role-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.char-filter-note {
+  margin: 0;
+}
+
+.role-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.role-select {
+  padding: 1px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.role-reset {
+  margin-top: 0;
+  font-size: 11.5px;
+}
+
+.profile-detail {
+  margin-top: 8px;
+}
+
+.profile-detail>summary {
+  font-weight: 600;
+}
+
+.profile-detail details.evidence {
+  margin-left: 4px;
+}
+
+/* 주인공과 중요한 관계 / 외적 특징 */
+.graph .edge.is-strong .edge-line {
+  opacity: 1;
+}
+
+/* 굵기 통일, 강조는 선명도+노드 링 */
+.graph .node.is-key .node-circle {
+  stroke-width: 3;
+}
+
+.rel-chip.is-key {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.look-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 6px;
+}
+
+.look-list li {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.look-list li.is-temp {
+  opacity: .75;
+  border-style: dashed;
 }

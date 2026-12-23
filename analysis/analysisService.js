@@ -1,5 +1,5 @@
 // analysisService.js — 분석 "흐름" 지휘 (화면·AI 회사 무관)
-// onConversationLoaded → 대화 병합·저장 → (설정/동의/키 확인) → 새 메시지 청크별: Provider 호출 → 응답 검증 → 누적 병합 → 대화·분석 함께 저장
+//   onConversationLoaded → 대화 병합·저장 → (설정/동의/키 확인) → 새 메시지 청크별: Provider 호출 → 응답 검증 → 누적 병합 → 대화·분석 함께 저장
 // 의존성(store, core, adapter, config…)은 모두 외부 주입 → Node 테스트에서 가짜 저장소/Provider로 흐름 검증, 모델 교체 시 이 파일 수정 불필요
 // 개인정보: 설정 꺼짐/동의·키 없음이면 어떤 경우에도 Provider 호출 안 함
 
@@ -200,8 +200,10 @@
           const maxAnalyzed = conv.messages.reduce((mx, m) => (m.analyzed ? Math.max(mx, m.order) : mx), -1);
           const chronology = chunk.some((m) => m.order < maxAnalyzed) ? "backfill" : "append";
           const plain = chunk.map((m) => ({ id: m.id, type: m.type, speaker: m.speaker, content: m.content, order: m.order, edited: !!m.edited && core.statusOf(m) === "needs_review", revisions: m.revisions }));
+          const lineCounts = new Map(); // 화자별 대사 수 (주연/조연 판단 참고용, 절대 기준 아님)
+          for (const m of conv.messages) if (m.type !== "narration" && m.speaker) lineCounts.set(core.nameKey(m.speaker), (lineCounts.get(core.nameKey(m.speaker)) || 0) + 1);
           const prompt = core.buildPrompt({
-            chunk: plain, analysis, profiles, chronology,
+            chunk: plain, analysis, profiles, chronology, lineCounts,
             maxContextChars: A.previousContextMaxChars, maxProfileChars: A.maxProfileChars,
           });
 
@@ -209,7 +211,7 @@
           out.calls += 1; // 요청 묶음 수 (재시도 제외)
           try {
             resp = await withRetry(() => provider.analyze({ prompt, messages: plain, previousAnalysis: analysis, profiles }, { apiKey: s2.apiKey }));
-            validated = core.validateResponse(resp.data, { allowedIds: new Set(chunk.map((m) => m.id)) });
+            validated = core.validateResponse(resp.data, { allowedIds: new Set(chunk.map((m) => m.id)), texts: new Map(chunk.map((m) => [m.id, m.content || ""])) });
           } catch (err) {
             if (SOFT.has(err?.code)) {
               if (chunk.length > 1) {
@@ -233,6 +235,13 @@
             now: now(), chunk: plain, userKeys: userKeys(), orderOf, backfill: chronology === "backfill",
           });
           analysis = merged.analysis;
+          // 인물 통합 시 사용자 지정 주연/조연을 남는 인물로 옮김 (남는 쪽에 이미 지정이 있으면 그쪽 우선)
+          for (const m of merged.changes.merged || []) {
+            try {
+              const roles = await store.loadRoles(roomId, area);
+              if (roles[m.fromId]) { if (!roles[m.intoId]) await store.setRole(roomId, m.intoId, roles[m.fromId], area); await store.setRole(roomId, m.fromId, null, area); }
+            } catch { /* 분류 이전 실패는 분석 진행에 영향 없음 */ }
+          }
           chunk.forEach((m) => { core.setStatus(m, "completed"); });
           const editedIds = chunk.filter((m) => m.edited).map((m) => m.id);
           if (editedIds.length) core.clearReview(analysis, editedIds, now()); // 수정 메시지 재분석 완료 → 재검토 표시 해제

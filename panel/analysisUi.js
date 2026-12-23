@@ -6,7 +6,7 @@
   "use strict";
 
   const Core = window.AnalysisCore;
-  const view = { roomId: null, status: null, conv: null, analysis: null, error: null, userProfile: null, charImages: new Map(), storyReal: false, relReal: false, settings: null };
+  const view = { roomId: null, status: null, conv: null, analysis: null, error: null, userProfile: null, charImages: new Map(), storyReal: false, relReal: false, settings: null, roles: {}, lines: new Map(), roleTabs: {}, query: "" };
   let service = null;
 
   const $ = (id) => document.getElementById(id);
@@ -63,7 +63,12 @@
           ]);
           view.userProfile = await loadUserProfile(roomId);
           view.charImages = await loadCharImages(roomId);
+          view.roles = await window.AiStore.loadRoles(roomId); // 사용자 지정 주연/조연 (분석과 별도 저장)
+          view.lines = new Map();
+          for (const m of view.conv?.messages || []) if (m.type !== "narration" && m.speaker) view.lines.set(nameKey(m.speaker), (view.lines.get(nameKey(m.speaker)) || 0) + 1);
         } else {
+          view.roles = {};
+          view.lines = new Map();
           view.conv = view.analysis = null;
           view.status = null;
           view.userProfile = null;
@@ -636,7 +641,8 @@
       return;
     }
     view.relReal = true;
-    const rels = view.analysis.relationships;
+    // 같은 인물이 이름/호칭 어느 쪽으로 적혀 있어도 대표 이름으로 맞춤 (표시용 복사본, 저장 데이터는 그대로)
+    const rels = view.analysis.relationships.map((r) => ({ ...r, from: canonName(r.from), to: canonName(r.to) })).filter((r) => nameKey(r.from) !== nameKey(r.to));
     panel.replaceChildren();
     if (!rels.length) {
       const c = el("article", "card");
@@ -644,24 +650,31 @@
       panel.append(c);
       return;
     }
+    // 하나의 전체 관계도: 주연·조연 구분 없이 모든 인물·관계 표시 (분류 필터 없음)
+    // 주인공과 중요도 높은 관계는 분류와 무관하게 굵은 선·강조 노드로 표시
+    const isKeyEdge = (r) => { const a = findChar(r.from), b = findChar(r.to); return (a?.isUser && isKeyChar(b)) || (b?.isUser && isKeyChar(a)); };
+    const shownRels = rels;
     // 관계 있는 인물만 노드 (배치는 renderRelations)
     const names = [];
-    for (const r of rels) for (const n of [r.from, r.to]) if (!names.some((x) => nameKey(x) === nameKey(n))) names.push(n);
+    for (const r of shownRels) for (const n of [r.from, r.to]) if (!names.some((x) => nameKey(x) === nameKey(n))) names.push(n);
     // 위치·라벨 줄바꿈은 renderRelations(graphLayout.js)가 계산. 이름·관계명은 줄이지 않고 전체 전달
     const nodes = names.map((n) => {
-      const image = userImageFor(n, true) || view.charImages.get(nameKey(n)); // 주인공 → 일반 인물 순 (없으면 이름만)
-      return image ? { id: nameKey(n), label: n, image } : { id: nameKey(n), label: n };
+      const c = findChar(n);
+      const image = userImageFor(n, true) || view.charImages.get(nameKey(n)) || (c ? [c.realName?.text, ...(c.aliases || [])].map((a) => a && view.charImages.get(nameKey(a))).find(Boolean) : null); // 주인공 → 일반 인물 순 (없으면 이름만)
+      const base = { id: nameKey(n), label: dispName(n), ...(isKeyChar(c) ? { key: true } : {}) };
+      return image ? { ...base, image } : base;
     });
-    const edges = rels.map((r) => ({ from: nameKey(r.from), to: nameKey(r.to), label: r.type, tone: toneOf(r.type), desc: r.description || "" }));
-    const centerId = view.userProfile?.name ? nameKey(view.userProfile.name) : null; // 주인공
+    const edges = shownRels.map((r) => ({ from: nameKey(r.from), to: nameKey(r.to), label: r.type, tone: toneOf(r.type), desc: r.description || "", ...(isKeyEdge(r) ? { strong: true } : {}) }));
+    const protoId = view.userProfile?.name ? nameKey(view.userProfile.name) : null; // 주인공
+    const centerId = protoId && nodes.some((n) => n.id === protoId) ? protoId : null;
     renderRelations(panel, { nodes, edges, centerId });
 
     const list = el("article", "card");
     list.append(el("h3", "card-title", "관계 자세히"));
-    for (const r of rels) {
+    for (const r of shownRels) {
       const item = el("div", "rel-item");
       const head = el("div", "rel-head");
-      head.append(el("strong", "", `${r.from} → ${r.to}`), el("span", `status-chip is-${toneOf(r.type) === "hostile" ? "error" : "idle"}`, r.type));
+      head.append(el("strong", "", `${dispName(r.from)} → ${dispName(r.to)}`), el("span", `status-chip is-${toneOf(r.type) === "hostile" ? "error" : "idle"}`, r.type));
       head.append(el("span", "count-chip dev-only", r.confidence === "high" ? "확실" : "비교적 확실"));
       if (r.disputed) head.append(el("span", "status-chip is-warn", "엇갈린 해석 있음"));
       if (r.needsReview) head.append(reviewTag());
@@ -694,58 +707,316 @@
   function analysisCharFor(rec) {
     const chars = view.analysis?.characters;
     if (!chars) return null;
-    return chars.find((c) => c.id === rec.id) || chars.find((c) => nameKey(c.name) === nameKey(rec.name)) || null;
+    return chars.find((c) => c.id === rec.id) || chars.find((c) => nameKey(c.name) === nameKey(rec.name))
+      || chars.find((c) => (c.aliases || []).some((a) => nameKey(a) === nameKey(rec.name))) || null; // 통합된 인물: 예전 호칭으로도 같은 인물
   }
 
+  // ---------- 이름·직책 / 주인공과의 관계 표시 ----------
+  const STAGE_LABEL = { acquaintance: "지인", friend: "친구", family: "가족", close: "친밀한 관계", crush: "호감", romantic_feeling: "연애 감정", lover: "연인", conflict: "갈등", reconciled: "관계 회복", ended: "관계 종료", none: "단순 등장" };
+  const displayNameOf = (ch) => ch.realName?.text || ch.name; // 확인된 이름 우선, 없으면 기존 호칭
+  const isKeyChar = (ch) => !!ch && !ch.isUser && ch.protagRel?.importance === "high";
+  const relLabel = (ch) => (ch?.protagRel ? ch.protagRel.status || STAGE_LABEL[ch.protagRel.stage] || "" : "");
+  function findChar(name) {
+    const key = nameKey(name);
+    return view.analysis?.characters.find((c) => nameKey(c.name) === key) || view.analysis?.characters.find((c) => (c.aliases || []).some((a) => nameKey(a) === key)) || null;
+  }
+  const canonName = (n) => findChar(n)?.name || n; // 관계 데이터의 이름 → 대표 이름 (호칭/이름이 달라도 같은 노드)
+  const dispName = (n) => { const c = findChar(n); return c ? displayNameOf(c) : n; };
+  // 이름 줄 아래 칩: 직책 또는 "이름 미확인", 주인공과의 관계
+  function identityChips(ch) {
+    const out = [];
+    if (ch.isUser) return out;
+    if (ch.realName) { if (ch.title) out.push(el("span", "count-chip", ch.title)); }
+    else if (ch.nameStatus === "unconfirmed") out.push(el("span", "count-chip", "이름 미확인"));
+    else if (ch.title) out.push(el("span", "count-chip", ch.title));
+    const pr = ch.protagRel;
+    if (pr && (pr.importance !== "low" || pr.stage !== "none")) {
+      const chip = el("span", `count-chip rel-chip${pr.importance === "high" ? " is-key" : ""}`, `주인공과: ${relLabel(ch)}`);
+      chip.title = pr.reason || "주인공과의 관계";
+      out.push(chip);
+    }
+    return out;
+  }
+  // 같은 인물이 여러 Zeta 프로필(호칭별)로 잡혀 있으면 카드 하나로 (표시만 합침, 저장된 프로필 데이터는 그대로)
+  function dedupeRecs(recs) {
+    const groups = new Map(), order = [];
+    for (const rec of recs) {
+      const ch = analysisCharFor(rec);
+      const key = ch ? ch.id : `rec:${rec.id}`;
+      if (!groups.has(key)) { groups.set(key, []); order.push(key); }
+      groups.get(key).push({ rec, ch });
+    }
+    return order.map((k) => {
+      const g = groups.get(k);
+      if (g.length === 1) return g[0].rec;
+      const ch = g[0].ch;
+      const primary = g.find((x) => nameKey(x.rec.name) === nameKey(ch.name))?.rec || g.slice().sort((x, y) => (y.rec.messageCount || 0) - (x.rec.messageCount || 0))[0].rec;
+      return { ...primary, messageCount: g.reduce((n, x) => n + (x.rec.messageCount || 0), 0) };
+    });
+  }
+
+  // ---------- 주연 / 조연 ----------
+  const uniqKeys = (a) => [...new Set(a)];
+  const ROLE_LABEL = { main: "주연", supporting: "조연" };
+  const roleTabsOn = () => hasAnalysis(); // 분석 전에는 분류 근거가 없어 탭 숨김 (검색만)
+  function roleInfo(ch) {
+    return Core.effectiveRole(ch, view.analysis, { override: ch ? view.roles[ch.id] : null, lines: ch ? view.lines.get(nameKey(ch.name)) || 0 : 0 });
+  }
+  // 이름으로 분류 (관계도용). 분석에 없는 이름은 조연
+  function roleOfName(name) {
+    const ch = view.analysis?.characters.find((c) => nameKey(c.name) === nameKey(name) || c.aliases.some((a) => nameKey(a) === nameKey(name)));
+    return roleInfo(ch || null).role;
+  }
+  async function setRole(ch, role) {
+    if (!view.roomId || !ch) return;
+    try { view.roles = await window.AiStore.setRole(view.roomId, ch.id, role); } catch (err) { view.error = err?.message || "분류를 저장하지 못했어요."; }
+    if (window.ZetaCharacters?.rerender) window.ZetaCharacters.rerender();
+    renderRelationsTab();
+  }
+  // 카드의 이름 줄에 붙는 분류 선택 (AI/추정 + 사용자 지정, 지정 해제 버튼)
+  function roleControl(ch) {
+    const info = roleInfo(ch);
+    const box = el("span", "role-ctl");
+    const sel = el("select", "role-select");
+    sel.setAttribute("aria-label", `${ch.name} 분류`);
+    for (const r of ["main", "supporting"]) { const o = el("option", "", ROLE_LABEL[r]); o.value = r; sel.append(o); }
+    sel.value = info.role;
+    sel.title = info.source === "user" ? "직접 지정한 분류" : info.source === "ai" ? `AI 판단${ch.profile?.roleReason ? `: ${ch.profile.roleReason}` : ""}` : "AI 판단 전 추정 분류";
+    sel.addEventListener("change", () => setRole(ch, sel.value));
+    box.append(sel);
+    if (info.source === "user") {
+      const b = el("button", "link-btn role-reset", "AI 판단으로");
+      b.type = "button";
+      b.title = "직접 지정한 분류를 지우고 AI 판단에 맡겨요";
+      b.addEventListener("click", () => setRole(ch, null));
+      box.append(b);
+    }
+    return box;
+  }
+  // 카드에 분류·검색용 정보 달기 (characters.js / 아래 extra 카드 공용)
+  function decorateCard(card, rec) {
+    const ch = analysisCharFor(rec);
+    const names = [rec.name, ...(ch ? [ch.name, ch.realName?.text, ch.title, ...(ch.aliases || []), ...(ch.honorifics || [])] : [])].map(nameKey).filter(Boolean);
+    card.dataset.names = uniqKeys(names).join("|");
+    if (ch?.realName) { const h = card.querySelector(".char-name"); if (h) h.textContent = displayNameOf(ch); } // 확인된 이름으로 표시
+    if (roleTabsOn()) {
+      const info = roleInfo(ch);
+      const role = ch ? info.role : rec.isUser ? "main" : "supporting";
+      card.dataset.role = role;
+      if (ch) {
+        let row = card.querySelector(".chip-row");
+        if (!row) { row = el("div", "chip-row"); card.querySelector(".char-titles")?.append(row); }
+        const chips = identityChips(ch);
+        row.prepend(roleControl(ch), ...chips); // [분류] [직책/이름 미확인] [주인공과의 관계]
+      } else {
+        const row = card.querySelector(".chip-row");
+        if (row) row.prepend(el("span", "count-chip", ROLE_LABEL[role]));
+      }
+    }
+    return card;
+  }
+
+  // ---------- 탭(전체/주연/조연) 공용 ----------
+  function roleTabBar(counts, current, onPick) {
+    const bar = el("div", "role-tabs");
+    bar.setAttribute("role", "tablist");
+    for (const [key, label] of [["all", "전체"], ["main", "주연"], ["supporting", "조연"]]) {
+      const b = el("button", `role-tab${key === current ? " is-active" : ""}`, `${label} ${counts[key] ?? 0}`);
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(key === current));
+      b.dataset.role = key;
+      b.addEventListener("click", () => onPick(key));
+      bar.append(b);
+    }
+    return bar;
+  }
+
+  // 인물 목록 상단: 검색창 + 분류 탭. 카드는 숨김/표시만 바꿈(데이터·카드 삭제 없음), 입력 때마다 즉시 갱신
+  function mountFilter(panel) {
+    const cards = [...panel.querySelectorAll(".char-card")];
+    if (!cards.length) return;
+    const tabsOn = roleTabsOn();
+    const counts = { all: cards.length, main: 0, supporting: 0 };
+    for (const c of cards) if (c.dataset.role) counts[c.dataset.role] += 1;
+    // 기본 진입: 주연·조연이 모두 있으면 주연 탭(주요 인물 먼저), 아니면 전체
+    const roomKey = view.roomId || "";
+    if (view.roleTabs[roomKey] === undefined) view.roleTabs[roomKey] = counts.main && counts.supporting ? "main" : "all";
+    if (!tabsOn) view.roleTabs[roomKey] = "all";
+    let tab = view.roleTabs[roomKey];
+
+    const wrap = el("div", "char-filter");
+    const input = el("input", "ai-input char-search");
+    input.type = "search";
+    input.id = "char-search";
+    input.placeholder = "이름으로 검색";
+    input.setAttribute("aria-label", "인물 이름 검색");
+    input.autocomplete = "off";
+    input.value = view.query;
+    wrap.append(input);
+    let tabsHost = null;
+    if (tabsOn) { tabsHost = el("div", "role-tabs-host"); wrap.append(tabsHost); }
+    const note = el("p", "profile-empty char-filter-note");
+    note.hidden = true;
+    wrap.append(note);
+    const firstCard = cards[0];
+    panel.insertBefore(wrap, firstCard);
+
+    const apply = () => {
+      const q = nameKey(view.query);
+      let shown = 0;
+      for (const c of cards) {
+        const okTab = tab === "all" || c.dataset.role === tab;
+        const okQ = !q || (c.dataset.names || "").split("|").some((n) => n.includes(q));
+        c.hidden = !(okTab && okQ);
+        if (!c.hidden) shown += 1;
+      }
+      panel.querySelectorAll(".extra-label").forEach((lab) => {
+        let n = lab.nextElementSibling, any = false;
+        while (n && n.classList.contains("char-card")) { if (!n.hidden) any = true; n = n.nextElementSibling; }
+        lab.hidden = !any;
+      });
+      note.hidden = shown > 0 && !q;
+      note.textContent = !shown
+        ? (q ? `“${view.query.trim()}”에 맞는 인물이 없어요.${tab !== "all" ? " 다른 분류 탭에도 찾아보세요." : ""}` : "이 분류에 해당하는 인물이 없어요.")
+        : q ? `검색 결과 ${shown}명` : "";
+      if (tabsHost) tabsHost.replaceChildren(roleTabBar(counts, tab, (k) => { tab = view.roleTabs[roomKey] = k; apply(); }));
+    };
+    input.addEventListener("input", () => { view.query = input.value; apply(); });
+    apply();
+    return input;
+  }
+
+  function displayLooks(ch, max = 6) {
+    const app = ch.appearance || [];
+    const perm = app.filter((x) => x.persistence !== "temporary").slice(-max);
+    const out = perm.map((x) => ({ text: x.text }));
+    if (out.length < 3) for (const x of app.filter((y) => y.persistence === "temporary").slice(-(3 - out.length))) out.push({ text: x.text, temporary: true });
+    return out.slice(0, max);
+  }
+
+  // "자세히"에만 들어가는 신원·외모·관계 기록 (기본 화면은 간결 유지)
+  const hasIdentityDetail = (ch) => !!((ch.honorifics || []).length || (ch.nameCandidates || []).length || ch.realName || (ch.appearance || []).some((x) => x.persistence !== "permanent") || (ch.appearanceConflicts || []).length || (ch.appearanceHistory || []).length || ch.protagRel);
+  function renderIdentityDetail(det, ch, section) {
+    const list = (items) => { const ul = el("ul", "evidence-list"); for (const t of items) ul.append(el("li", "", t)); det.append(ul); };
+    if (ch.realName || (ch.honorifics || []).length || ch.title) {
+      section("이름·호칭");
+      list([ch.realName ? `이름: ${ch.realName.text}` : "이름: 미확인", ch.title ? `직책: ${ch.title}` : null, (ch.honorifics || []).length ? `호칭: ${ch.honorifics.join(", ")}` : null, ch.name !== displayNameOf(ch) ? `기존 등록명: ${ch.name}` : null].filter(Boolean));
+      if (ch.realName) { const ev = evidenceNode(ch.realName.evidence, "이름 근거"); if (ev) det.append(ev); }
+    }
+    if ((ch.nameCandidates || []).length) {
+      section("이름·동일 인물 후보 (확인 필요)");
+      list(ch.nameCandidates.map((x) => `${x.text}${x.reason ? ` — ${x.reason}` : ""}`));
+    }
+    const temp = (ch.appearance || []).filter((x) => x.persistence !== "permanent");
+    if (temp.length || (ch.appearanceConflicts || []).length || (ch.appearanceHistory || []).length) {
+      section("외모 기록");
+      const rows = [...temp.map((x) => `일시적: ${x.text}`), ...(ch.appearanceConflicts || []).map((x) => `다른 묘사(확인 필요): ${x.text}`), ...(ch.appearanceHistory || []).map((x) => `이전: ${x.text}`)];
+      list(rows);
+      const ev = evidenceNode((ch.appearance || []).flatMap((x) => x.evidence), "외모 근거");
+      if (ev) det.append(ev);
+    }
+    if (ch.protagRel) {
+      const pr = ch.protagRel;
+      section("주인공과의 관계");
+      list([`${STAGE_LABEL[pr.stage] || pr.stage}${pr.status && pr.status !== STAGE_LABEL[pr.stage] ? ` (${pr.status})` : ""} · 중요도 ${({ high: "높음", medium: "보통", low: "낮음" })[pr.importance] || pr.importance}${pr.reason ? ` — ${pr.reason}` : ""}`,
+        ...(pr.history || []).slice().reverse().map((h) => `이전: ${STAGE_LABEL[h.stage] || h.stage}${h.status && h.status !== STAGE_LABEL[h.stage] ? ` (${h.status})` : ""}`)]);
+      const ev = evidenceNode(pr.evidence, "관계 근거");
+      if (ev) det.append(ev);
+    }
+  }
+
+  // 기본 화면: 요약 → 성격과 특징(3~5) → 대표 행동(≤3) → 현재 상태. 근거·개별 관찰·이전 상태는 "자세히" 안에 접어 둠 (데이터는 그대로)
   function renderCharacterAnalysis(container, ch) {
-    const hasAny = ch.description || ch.traits.length || ch.observedActions.length || ch.currentState || ch.conflicts.length;
+    const dp = Core.displayProfile(ch);
+    const hasAny = dp.summary || dp.traits.length || dp.actions.length || dp.state || ch.conflicts.length || (ch.appearance || []).length;
     if (!hasAny) {
       container.append(el("p", "profile-empty", "아직 파악할 만큼 대화가 쌓이지 않았어요."));
       const ev = evidenceNode(ch.evidence, "등장한 메시지");
       if (ev) container.append(ev);
       return;
     }
-    if (ch.description) container.append(el("p", "profile-desc", ch.description));
-    if (ch.traits.length) {
-      container.append(el("p", "profile-meta", "성격·특징"));
-      const chips = el("div", "chips");
-      for (const t of ch.traits) chips.append(el("span", `chip${t.basis === "inferred" ? " chip--inferred" : ""}`, (t.basis === "inferred" ? `${t.text} · 추정` : t.text) + (t.needsReview ? " · 확인 필요" : "")));
-      container.append(chips);
-      const ev = evidenceNode(ch.traits.flatMap((t) => t.evidence), "특징 근거");
-      if (ev) container.append(ev);
-    }
-    if (ch.observedActions.length) {
-      container.append(el("p", "profile-meta", "주요 행동"));
+    if (dp.summary) container.append(el("p", "profile-desc", dp.summary));
+    if (dp.traits.length) {
+      container.append(el("p", "profile-meta", "성격과 특징"));
       const ul = el("ul", "plain-list");
-      for (const a of ch.observedActions.slice(-5)) ul.append(el("li", "", a.text));
+      for (const t of dp.traits) ul.append(el("li", "", t.text));
       container.append(ul);
-      const ev = evidenceNode(ch.observedActions.slice(-5).flatMap((a) => a.evidence), "행동 근거");
-      if (ev) container.append(ev);
     }
-    if (ch.currentState) {
+    // 지속 특징 우선, 3개 미만이면 최근 일시적 묘사로 보충(표시로 구분). 둘 다 없으면 영역 자체 숨김. 주연·조연 동일 기준
+    const looks = displayLooks(ch);
+    if (looks.length) {
+      container.append(el("p", "profile-meta", "외적 특징"));
+      const ul = el("ul", "plain-list look-list");
+      for (const x of looks) { const li = el("li", x.temporary ? "is-temp" : "", x.temporary ? `${x.text} · 이번 장면` : x.text); ul.append(li); }
+      container.append(ul);
+    }
+    if (dp.actions.length) {
+      container.append(el("p", "profile-meta", "대표 행동"));
+      const ul = el("ul", "plain-list");
+      for (const a of dp.actions) ul.append(el("li", "", a.text));
+      container.append(ul);
+    }
+    if (dp.state) {
       container.append(el("p", "profile-meta", "현재 상태"));
-      const stp = el("p", "", ch.currentState.text);
-      if (ch.currentState.needsReview) stp.append(reviewTag());
+      const stp = el("p", "", dp.state);
+      if (ch.currentState?.needsReview) stp.append(reviewTag());
       container.append(stp);
-      const ev = evidenceNode(ch.currentState.evidence, "상태 근거");
-      if (ev) container.append(ev);
-      if (ch.stateHistory.length) {
-        const d = el("details", "evidence");
-        d.append(el("summary", "", `이전 상태 ${ch.stateHistory.length}개 보기`));
+    }
+
+    // --- 자세히 (접힘) ---
+    const hasDetail = ch.traits.length || ch.observedActions.length || ch.currentState || ch.stateHistory.length || ch.conflicts.length || hasIdentityDetail(ch);
+    if (!hasDetail) return;
+    const det = el("details", "evidence profile-detail");
+    det.append(el("summary", "", "근거·이전 기록 자세히"));
+    const section = (title) => { det.append(el("p", "profile-meta", title)); };
+    if (ch.traits.length || (ch.profile?.coreTraits || []).some((t) => t.evidence?.length)) {
+      section("특징 근거");
+      if (ch.profile?.coreTraits?.length) for (const t of ch.profile.coreTraits) { const ev = evidenceNode(t.evidence, `“${snippet(t.text, 24)}”`); if (ev) det.append(ev); }
+      if (ch.traits.length) {
         const ul = el("ul", "evidence-list");
-        for (const h of ch.stateHistory.slice().reverse()) ul.append(el("li", "", h.text));
+        for (const t of ch.traits) ul.append(el("li", "", (t.basis === "inferred" ? `${t.text} · 추정` : t.text) + (t.needsReview ? " · 확인 필요" : "")));
+        const d = el("details", "evidence");
+        d.append(el("summary", "", `개별 관찰 ${ch.traits.length}개`));
         d.append(ul);
-        container.append(d);
+        const ev = evidenceNode(ch.traits.flatMap((t) => t.evidence), "관련 대화");
+        if (ev) d.append(ev);
+        det.append(d);
       }
     }
+    if (ch.observedActions.length || (ch.profile?.keyActions || []).some((t) => t.evidence?.length)) {
+      section("행동 근거");
+      if (ch.profile?.keyActions?.length) for (const t of ch.profile.keyActions) { const ev = evidenceNode(t.evidence, `“${snippet(t.text, 24)}”`); if (ev) det.append(ev); }
+      if (ch.observedActions.length) {
+        const d = el("details", "evidence");
+        d.append(el("summary", "", `관찰된 행동 ${ch.observedActions.length}개`));
+        const ul = el("ul", "evidence-list");
+        for (const a of ch.observedActions.slice().reverse()) ul.append(el("li", "", a.text));
+        d.append(ul);
+        const ev = evidenceNode(ch.observedActions.flatMap((a) => a.evidence), "관련 대화");
+        if (ev) d.append(ev);
+        det.append(d);
+      }
+    }
+    if (ch.currentState) {
+      section("현재 상태 근거");
+      const ev = evidenceNode(ch.currentState.evidence, "상태 근거");
+      if (ev) det.append(ev);
+    }
+    if (ch.stateHistory.length) {
+      section("이전 상태");
+      const ul = el("ul", "evidence-list");
+      for (const h of ch.stateHistory.slice().reverse()) ul.append(el("li", "", h.text));
+      det.append(ul);
+    }
+    renderIdentityDetail(det, ch, section);
     if (ch.conflicts.length) {
-      const d = el("details", "evidence");
-      d.append(el("summary", "", `다른 해석 ${ch.conflicts.length}건`));
+      section(`다른 해석 ${ch.conflicts.length}건`);
       const ul = el("ul", "evidence-list");
       for (const c of ch.conflicts) ul.append(el("li", "", c.text));
-      d.append(ul);
-      container.append(d);
+      det.append(ul);
     }
+    container.append(det);
   }
 
   // true 반환 = 분석 그림 (characters.js는 기본 안내 문구 생략)
@@ -760,22 +1031,26 @@
   // 수집 기록 없지만 대화 분석에서 확인된 인물 (사용자 포함)
   function appendExtraCards(panel, recs) {
     const chars = view.analysis?.characters || [];
-    const extra = chars.filter((c) => !recs.some((r) => r.id === c.id || nameKey(r.name) === nameKey(c.name)));
+    const matched = new Set(recs.map((r) => analysisCharFor(r)?.id).filter(Boolean));
+    const extra = chars.filter((c) => !matched.has(c.id) && !recs.some((r) => r.id === c.id || nameKey(r.name) === nameKey(c.name)));
     if (!extra.length) return;
     panel.append(el("p", "field-label extra-label", "그 밖에 대화에 나온 인물"));
     for (const ch of extra) {
       const card = el("article", "card char-card");
       const head = el("div", "char-head");
-      head.append(avatarWithImage(ch.name, userImageFor(ch.name, ch.isUser)));
+      head.append(avatarWithImage(displayNameOf(ch), userImageFor(ch.name, ch.isUser)));
       const titles = el("div", "char-titles");
-      titles.append(el("h3", "char-name", ch.name));
-      titles.append(el("span", "count-chip role-chip", ch.isUser ? "나(사용자)" : "프로필 없음"));
+      titles.append(el("h3", "char-name", displayNameOf(ch)));
+      const row = el("div", "chip-row");
+      row.append(el("span", "count-chip role-chip", ch.isUser ? "나(사용자)" : "프로필 없음"));
+      titles.append(row);
       head.append(titles);
       card.append(head);
       const sec = el("section", "profile-section profile-analysis");
       sec.append(el("p", "field-label", "AI가 파악한 모습"));
       renderCharacterAnalysis(sec, ch);
       card.append(sec);
+      decorateCard(card, ch);
       panel.append(card);
     }
   }
@@ -786,6 +1061,7 @@
     window.ZetaAnalysis = {
       onConversationLoaded, refresh, needsFullScan, catchupAnchors, requestFullScan, updateMainButton, analyzeNow, retryNow,
       hasAnalysis, hasData, renderStats, fillCharacterAnalysis, appendExtraCards,
+      renderRelationsTab, dedupeRecs, displayNameOf, importanceRank: (rec) => { const ch = analysisCharFor(rec); return isKeyChar(ch) ? 1 : 0; }, decorateCard, mountFilter, roleOfName, roleTabsOn, roleOf: (rec) => { const ch = analysisCharFor(rec); return ch ? roleInfo(ch).role : rec.isUser ? "main" : "supporting"; },
       _view: view, _service: service,
     };
     await setupSettings();

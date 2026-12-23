@@ -131,6 +131,7 @@ function renderRelations(container, relations) {
 
   // ----- 화면 상태 -----
   let svg = null, nodeEls = new Map(), edgeEls = [];
+  const EDGE_PX = 3; // 모든 관계선 굵기(px)
   const v = { cx: 0, cy: 0, w: 340, fitW: 340, auto: true };
   let anim = null, vpH = 320;
   const vpSize = () => { const r = viewport.getBoundingClientRect(); return { W: r.width || 340, H: r.height || vpH }; };
@@ -138,6 +139,7 @@ function renderRelations(container, relations) {
     if (!svg) return;
     const { W, H } = vpSize(), h = (v.w * H) / W;
     svg.setAttribute("viewBox", `${v.cx - v.w / 2} ${v.cy - h / 2} ${v.w} ${h}`);
+    svg.style.setProperty("--ew", (EDGE_PX * v.w / W).toFixed(3)); // 선 굵기 화면 기준 고정(줌·그래프 크기 무관)
   };
   const fitTarget = () => {
     const { W, H } = vpSize();
@@ -271,14 +273,14 @@ function renderRelations(container, relations) {
     const pending = [];
     for (const e of lay.edges) {
       const tone = TONE_COLOR[e.tone] ? e.tone : "neutral";
-      const g = svgEl("g", { class: "edge", "data-from": e.from, "data-to": e.to });
+      const g = svgEl("g", { class: `edge${relations.edges[e.index]?.strong ? " is-strong" : ""}`, "data-from": e.from, "data-to": e.to }); // 주인공과 중요한 관계는 굵게
       g.append(svgEl("path", { d: e.path, class: "edge-line", stroke: TONE_COLOR[tone], [e.reversed ? "marker-start" : "marker-end"]: `url(#edge-arrow-${tone})` }));
       g.append(svgEl("path", { d: e.path, class: "edge-hit" })); // 넓은 투명 선: 호버·탭 영역
       lineLayer.append(g);
       pending.push({ e, g, tone });
     }
     for (const n of lay.nodes) {
-      const g = svgEl("g", { class: `node${n.id === centerId ? " is-center" : ""}`, "data-id": n.id, tabindex: 0, role: "button", "aria-label": `${n.label} 선택`, "aria-pressed": "false" });
+      const g = svgEl("g", { class: `node${n.id === centerId ? " is-center" : ""}${nodesIn.find((x) => x.id === n.id)?.key ? " is-key" : ""}`, "data-id": n.id, tabindex: 0, role: "button", "aria-label": `${n.label} 선택`, "aria-pressed": "false" });
       g.append(svgEl("circle", { cx: n.x, cy: n.y, r: n.r, class: "node-circle" }));
       const imgUrl = imageOf.get(n.id);
       if (imgUrl) {

@@ -699,7 +699,7 @@
     if (state === "NOT_AVAILABLE") { chipText = rec.isUser ? "선택된 프로필 없음" : "프로필 없음"; chipKind = "support"; showChip = !rec.isUser; }
     else if (failedState) { chipText = "프로필을 못 가져왔어요"; chipKind = "error"; showChip = true; }
     else if (state === "PENDING") { chipText = "프로필 대기 중"; chipKind = "idle"; showChip = false; }
-    if (noProfile) { chipText = "조연"; chipKind = "support"; showChip = true; }
+    if (noProfile) { chipText = "프로필 없음"; chipKind = "support"; showChip = true; } // 주연/조연 분류와 구분: 제타 기본 프로필이 없다는 뜻
     else if (unknownProfile) { chipText = "프로필 확인 필요"; chipKind = "idle"; showChip = true; }
     if (active) { chipText = "불러오는 중"; chipKind = "busy"; showChip = true; }
     const chipRow = el("div", "chip-row");
@@ -730,7 +730,6 @@
       if (rec.originalProfile) original.append(el("p", "profile-error", "최근 갱신에 실패했어요. 이전 정보는 그대로예요."));
       original.append(el("p", "profile-error dev-only", shownErr.message));
     }
-    card.append(original);
 
     // --- AI가 파악한 모습 (기본 프로필과 분리하되 같은 카드 안에서 이어서 표시) ---
     const analysis = el("section", "profile-section profile-analysis");
@@ -751,7 +750,9 @@
         analysis.append(el("p", "profile-empty", "대화를 AI로 분석하면 성격과 행동이 여기에 정리돼요."));
       }
     }
-    card.append(analysis);
+    // 분석이 있으면 AI가 파악한 모습을 먼저(첫인상), 없으면 기본 프로필 먼저
+    if (filled) card.append(analysis, original); else card.append(original, analysis);
+    if (window.ZetaAnalysis?.decorateCard) window.ZetaAnalysis.decorateCard(card, rec);
     return card;
   }
 
@@ -782,6 +783,7 @@
       return;
     }
 
+    const refocus = document.activeElement?.id === "char-search"; // 다시 그려도 검색 입력 유지
     panel.replaceChildren();
     const run = view.run;
     const s = summaryOf();
@@ -830,12 +832,21 @@
 
     // 캐릭터 카드
     // 대사 많은 인물 위로 (같으면 먼저 등장한 순)
-    const recs = (room?.order || []).map((id) => room.characters[id]).filter(Boolean);
-    recs.map((rec, i) => ({ rec, i })).sort((x, y) => (y.rec.messageCount || 0) - (x.rec.messageCount || 0) || x.i - y.i)
+    const allRecs = (room?.order || []).map((id) => room.characters[id]).filter(Boolean);
+    const recs = window.ZetaAnalysis?.dedupeRecs ? window.ZetaAnalysis.dedupeRecs(allRecs) : allRecs; // 통합된 인물(대공=에드워드)은 카드 1개
+    // 주연 먼저, 조연 중 주인공과 중요한 관계(연인 등)는 그 다음, 나머지 조연
+    const roleRank = (rec) => (window.ZetaAnalysis?.roleTabsOn?.() && window.ZetaAnalysis.roleOf(rec) === "supporting" ? (window.ZetaAnalysis.importanceRank?.(rec) ? 0.5 : 1) : 0);
+    recs.map((rec, i) => ({ rec, i })).sort((x, y) => roleRank(x.rec) - roleRank(y.rec) || (y.rec.messageCount || 0) - (x.rec.messageCount || 0) || x.i - y.i)
       .forEach(({ rec }) => panel.append(characterCard(rec, run)));
 
     // 4단계: 수집 기록 없지만 대화 분석에서 확인된 인물 (사용자 등)
-    if (window.ZetaAnalysis) window.ZetaAnalysis.appendExtraCards(panel, userRec ? [...recs, userRec] : recs);
+    if (window.ZetaAnalysis) window.ZetaAnalysis.appendExtraCards(panel, userRec ? [...allRecs, userRec] : allRecs);
+
+    // 검색창 + 전체/주연/조연 탭 (카드는 숨김/표시만)
+    if (window.ZetaAnalysis?.mountFilter) {
+      const input = window.ZetaAnalysis.mountFilter(panel);
+      if (refocus && input) { input.focus(); const n = input.value.length; try { input.setSelectionRange(n, n); } catch { /* search 입력 일부 환경 미지원 */ } }
+    }
 
     // 이름 모르는 말풍선은 인물화 불가 → 개수만 안내
     if (view.unnamed > 0) panel.append(el("div", "collect-note", `이름이 보이지 않는 말풍선 ${view.unnamed}개는 인물 목록에 넣지 않았어요.`));

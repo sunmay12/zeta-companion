@@ -3,6 +3,7 @@
 //   zc:settings           → { apiKey, enabled, autoAnalyze, consentVersion, consentAt }   (사용자 설정 + API Key)
 //   zc:conv:<roomId>      → 방별 대화 원문(분석 여부 표시 포함)
 //   zc:analysis:<roomId>  → 방별 누적 분석 결과
+//   zc:roles:<roomId>     → 사용자가 직접 지정한 주연/조연 { [characterId]: "main"|"supporting" } (분석 결과와 분리 → 재분석·초기화에도 유지)
 //   (기존) zc:room:<roomId> → 캐릭터 프로필 수집 데이터 (storage.js)
 
 (function (root) {
@@ -21,6 +22,7 @@
     settings: "zc:settings",
     conv: (id) => `zc:conv:${id}`,
     analysis: (id) => `zc:analysis:${id}`,
+    roles: (id) => `zc:roles:${id}`,
   };
 
   const DEFAULT_SETTINGS = Object.freeze({ apiKey: "", enabled: false, autoAnalyze: true, consentVersion: null, consentAt: null }); // autoAnalyze 기본 켜짐 = 기존 동작 유지
@@ -75,6 +77,22 @@
 
     loadConversation: (roomId, area) => read(KEYS.conv(roomId), area),
     loadAnalysis: (roomId, area) => read(KEYS.analysis(roomId), area),
+
+    // 사용자 지정 분류 (role=null → 지정 해제 = AI 판단으로 복귀)
+    async loadRoles(roomId, area) {
+      const r = await read(KEYS.roles(roomId), area);
+      return r && typeof r === "object" ? r : {};
+    },
+    setRole(roomId, charId, role, area) {
+      return enqueue(async () => {
+        const cur = await store.loadRoles(roomId, area);
+        const next = { ...cur };
+        if (role === "main" || role === "supporting") next[charId] = role;
+        else delete next[charId];
+        await write({ [KEYS.roles(roomId)]: next }, area);
+        return next;
+      });
+    },
 
     // 대화+분석 결과를 set 한 번으로 저장 (불일치 방지)
     commit(roomId, { conversation, analysis }, area) {
