@@ -31,26 +31,34 @@ Zeta Companion은 [제타(zeta-ai.io)](https://zeta-ai.io/)의 긴 채팅 대화
 2. ZIP 파일을 다운로드했다면 압축을 해제합니다.
 3. Chrome 주소창에 `chrome://extensions`를 입력합니다.
 4. 오른쪽 위의 **개발자 모드**를 활성화합니다.
-5. **압축해제된 확장 프로그램을 로드합니다**를 클릭합니다.
-6. 압축을 해제한 폴더 중 `manifest.json` 파일이 들어 있는 폴더를 선택합니다.
+5. **압축해제된 확장 프로그램을 로드**를 클릭합니다.
+   
+   <img width="700" height="450" alt="설명1" src="https://github.com/user-attachments/assets/8b04a66e-b71a-4b95-8e0a-56d12dcde21c" />
 
-설치가 완료되면 Chrome 확장 프로그램 목록에서 Zeta Companion을 확인할 수 있습니다.
+8. 압축을 해제한 폴더 중 `manifest.json` 파일이 들어 있는 폴더를 선택합니다.
+9. 설치가 완료되면 Chrome 확장 프로그램 목록에서 Zeta Companion을 확인할 수 있습니다.
+    
+    <img width="700" height="350" alt="설명2" src="https://github.com/user-attachments/assets/f99d2c72-7cd1-4ca6-8bed-a44ad68dad6e" />
 
 ## 처음 실행하기
 
-### 1. 제타 채팅방 열기
+### 1. 확장 프로그램 설정하기
 
-[제타](https://zeta-ai.io/)에 접속해 분석할 채팅방을 엽니다.
+1. [제타](https://zeta-ai.io/)에 접속합니다.
+2. Chrome 확장 프로그램 목록에서 Zeta Companion을 실행합니다.
 
-### 2. 확장 프로그램 설정하기
+   <img width="500" height="510" alt="창 열기" src="https://github.com/user-attachments/assets/7c8cfcc8-c05d-4f4d-a8f3-ecd0fe4e79dc" />  <br>
 
-1. Chrome 확장 프로그램 목록에서 Zeta Companion을 실행합니다.
-2. 설정에서 개인정보 안내를 확인하고 동의합니다.
-3. AI 분석을 사용하려면 Gemini API Key를 등록합니다.
+3. 설정에서 개인정보 안내를 확인하고 동의합니다.
+4. AI 분석을 사용하려면 Gemini API Key를 등록합니다.
 
-API Key는 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급받을 수 있습니다.
+   <img width="380" height="530" alt="설정" src="https://github.com/user-attachments/assets/b2ce3fd1-69d8-4e3f-a74c-6fa1ff7d4054" />  <br>
 
-대화 수집과 제작자 기본 프로필 확인에는 API Key가 필요하지 않습니다. 스토리 요약, 등장인물 분석, 관계도 생성 등 AI 분석 기능을 사용하려면 등록해야 합니다.
+
+
+※ API Key는 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급받을 수 있습니다.
+
+※ 대화 수집과 제작자 기본 프로필 확인에는 API Key가 필요하지 않습니다. 스토리 요약, 등장인물 분석, 관계도 생성 등 AI 분석 기능을 사용하려면 등록해야 합니다.
 
 ## 사용 방법
 
@@ -58,14 +66,19 @@ API Key는 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급�
 
 **대화 불러오기** 버튼을 눌러 채팅방의 대화를 수집합니다.
 
+<img width="700" height="420" alt="대화 수집" src="https://github.com/user-attachments/assets/477842e1-52b0-482c-bf0b-0b5bcb025f0c" />  <br>
+
 - 처음 실행하면 기존 대화를 수집합니다.
 - 이후 다시 실행하면 새로 추가된 대화를 불러옵니다.
 - 수집 중에는 **수집 중단** 버튼으로 작업을 멈출 수 있습니다.
+- 작업 중 다른 채팅방으로 이동하면 기존 작업은 일시 정지될 수 있습니다.
 - 중단하거나 작업이 일시 정지된 경우, 다시 실행하면 저장된 지점부터 이어서 진행합니다.
 
 ### 2. AI 분석하기
 
-대화 수집이 끝나면 **AI 분석하기** 버튼을 눌러 분석을 시작합니다.
+대화 수집이 끝나면 **AI 분석하기** 버튼을 눌러 분석을 시작합니다.  
+
+<img width="400" height="450" alt="AI분석 버튼" src="https://github.com/user-attachments/assets/f7af5aad-7d95-4627-8d93-12a1f7d16946" />  <br>
 
 - 분석 중에는 **분석 중단** 버튼으로 작업을 멈출 수 있습니다.
 - 분석 결과는 등장인물, 스토리 요약, 인물 관계도에 반영됩니다.
@@ -73,21 +86,27 @@ API Key는 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급�
 
 ### 3. 분석 결과 확인하기
 
-**등장인물**
+**① 등장인물**
 
-- 등장인물 목록과 주연·조연 분류를 확인할 수 있습니다.
+<img width="400" height="620" alt="등장인물" src="https://github.com/user-attachments/assets/be9b6c8c-7e6b-4383-ae80-fe385fa04d18" />  <br>
+
+- 등장인물 목록과 주연/조연 분류를 확인할 수 있습니다.
 - 이름 검색과 분류별 필터를 사용할 수 있습니다.
 - 인물별 외형, 성격, 주요 활동, 소속 및 역할 등을 확인할 수 있습니다.
 - 제작자가 작성한 원본 프로필도 함께 확인할 수 있습니다.
 
-**스토리**
+**② 스토리**
+
+<img width="400" height="620" alt="스토리 " src="https://github.com/user-attachments/assets/1aad233c-97e1-4fa0-8820-d1c1a9dd4afc" />  <br>
 
 - 전체 이야기의 흐름
 - 현재 상황
 - 핵심 사건
 - 최근 달라진 점
 
-**인물 관계도**
+**③ 인물 관계도**
+
+<img width="400" height="620" alt="관계도" src="https://github.com/user-attachments/assets/f23663df-5865-4f67-9be3-a57cc5a34469" />  <br>
 
 - 등장인물 사이의 관계와 방향을 확인할 수 있습니다.
 - 관계 성격에 따라 색상으로 구분됩니다.
@@ -105,7 +124,7 @@ API Key는 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급�
 - **처음부터 다시 불러오기:** 기존 수집 데이터를 초기화하고 처음부터 수집합니다.
 - **분석 초기화:** 저장된 AI 분석 결과를 초기화합니다.
 
-작업 중 다른 채팅방으로 이동하면 기존 작업은 일시 정지될 수 있습니다. 해당 채팅방으로 돌아와 다시 실행하면 이어서 진행할 수 있습니다.
+※ 작업 중 다른 채팅방으로 이동하면 기존 작업은 일시 정지될 수 있습니다. 해당 채팅방으로 돌아와 다시 실행하면 이어서 진행할 수 있습니다.
 
 ## AI 분석 및 개인정보
 
@@ -141,4 +160,4 @@ Gemini 무료 사용량 제한이나 일시적인 네트워크 문제로 분석�
 
 ---
 
-Version 0.9.5
+Version 0.9.6
