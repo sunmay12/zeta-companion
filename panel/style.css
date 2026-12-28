@@ -7,7 +7,7 @@
   --border: #2c2c33;
   --text: #ececf1;
   --text-dim: #9b9ba8;
-  --accent: #8b6cff;
+  --accent: #6030f0;
   --accent-soft: rgba(139, 108, 255, 0.16);
   --warm: #ffc3fc;
   --cool: #6cc4ff;
@@ -379,16 +379,16 @@ body:not(.dev-mode) .dev-only {
   font-weight: 700;
   font-size: 13px;
   color: #fff;
-  background: #6847D9;
+  background: #6030f0;
   transition: background 0.15s;
 }
 
 .btn:hover {
-  opacity: 0.9;
+  opacity: 0.8;
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.7;
   cursor: progress;
 }
 
