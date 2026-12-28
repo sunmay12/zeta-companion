@@ -324,6 +324,10 @@
             if (rc.l < 2 || rc.r > W - 2 || rc.t < 2) hard += 1000 + Math.max(0, 2 - rc.l, rc.r - (W - 2), 2 - rc.t);
             let softHits = 0;
             for (const o of edges) if (o !== e && polyHitsRect(o.pts, rc)) { cost += 260; softHits += 1; } // 다른 연결선 가림 → 감점
+            for (const o of edges) for (const q of [o.p0, o.p2]) { // 화살촉(선 끝) 근처는 라벨로 가리지 않음
+              const ddx = Math.max(rc.l - q.x, 0, q.x - rc.r), ddy = Math.max(rc.t - q.y, 0, q.y - rc.b);
+              if (Math.hypot(ddx, ddy) < 20) cost += 400;
+            }
             const total = cost + hard;
             if (!best || total < best.total) best = { total, hard, soft: softHits, cx, cy, rc };
           }

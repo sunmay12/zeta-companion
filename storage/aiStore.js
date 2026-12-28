@@ -23,6 +23,7 @@
     conv: (id) => `zc:conv:${id}`,
     analysis: (id) => `zc:analysis:${id}`,
     roles: (id) => `zc:roles:${id}`,
+    analysisBak: (id) => `zc:analysis-bak:${id}`, // 인물 병합·보정 직전 원본 (한 번만 보관)
   };
 
   const DEFAULT_SETTINGS = Object.freeze({ apiKey: "", enabled: false, autoAnalyze: true, consentVersion: null, consentAt: null }); // autoAnalyze 기본 켜짐 = 기존 동작 유지
@@ -93,6 +94,15 @@
         return next;
       });
     },
+
+    // 병합·보정 직전 분석 결과 백업 (이미 있으면 덮어쓰지 않음 = 최초 원본 유지)
+    async backupAnalysisOnce(roomId, analysis, reason, area) {
+      const k = KEYS.analysisBak(roomId);
+      if (await read(k, area)) return false;
+      await write({ [k]: { at: new Date().toISOString(), reason, analysis } }, area);
+      return true;
+    },
+    loadAnalysisBackup: (roomId, area) => read(KEYS.analysisBak(roomId), area),
 
     // 대화+분석 결과를 set 한 번으로 저장 (불일치 방지)
     commit(roomId, { conversation, analysis }, area) {

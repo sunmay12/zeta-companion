@@ -7,14 +7,15 @@
 
   // Provider 표준 오류, code는 모델 무관 공통 값:
   //  NO_API_KEY / AUTH(키 오류) / RATE_LIMIT(사용량) / NETWORK / TIMEOUT / SERVER(5xx)
-  //  MODEL_NOT_FOUND / BLOCKED(안전 차단) / TRUNCATED(응답 잘림) / INVALID_JSON / BAD_REQUEST / UNKNOWN
+  //  MODEL_NOT_FOUND / BLOCKED(안전 차단) / TRUNCATED(응답 잘림) / INVALID_JSON / BAD_REQUEST / CANCELLED(사용자 취소) / UNKNOWN
   class ProviderError extends Error {
-    constructor(code, message, { retryable = false, status = null } = {}) {
+    constructor(code, message, { retryable = false, status = null, retryAfterMs = null } = {}) {
       super(message);
       this.name = "ProviderError";
       this.code = code;
       this.retryable = retryable;
       this.status = status;
+      this.retryAfterMs = retryAfterMs; // 429 등 서버가 알려준 대기 시간(ms)
     }
   }
 

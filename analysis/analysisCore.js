@@ -10,16 +10,16 @@
 
   const LIM = {
     name: 40, alias: 40, aliases: 6,
-    description: 400, trait: 120, action: 200, state: 100, conflict: 200,
-    summary: 220, coreTrait: 100, keyAction: 120, roleReason: 100, coreTraits: 5, keyActions: 3,
-    title: 30, realName: 40, honorific: 20, honorifics: 6, nameCandidates: 3, appearText: 30, appearPerResponse: 8, appearPermanent: 12, appearTemporary: 6, appearHistory: 6,
+    description: 400, trait: 120, action: 200, state: 70, conflict: 200,
+    summary: 220, coreTrait: 24, keyAction: 60, roleReason: 100, coreTraits: 5, keyActions: 2, position: 30,
+    title: 30, realName: 40, honorific: 20, honorifics: 6, nameCandidates: 3, appearText: 30, appearPerResponse: 14, appearPermanent: 26, appearTemporary: 6, appearHistory: 6,
     relStatus: 20, relReason: 120, protagHistory: 8, identityLinks: 5, linkReason: 120,
     eventTitle: 60, eventDesc: 300, participants: 8,
     relType: 30, relDesc: 200,
-    storySummary: 1500, storySituation: 600, storyChange: 200, storyChanges: 6,
+    storySummary: 1500, storySituation: 600, storyChange: 200, storyChanges: 8, shownChanges: 3, shownEvents: 8,
     evidencePerItem: 6, evidencePerCharacter: 12,
     traitsPerCharacter: 20, actionsPerCharacter: 30, stateHistory: 8, conflicts: 8, relHistory: 8,
-    recentEvents: 5, recentChanges: 8,
+    recentEvents: 5, recentChanges: 20,
   };
 
   // ---------- 작은 도우미 ----------
@@ -215,13 +215,22 @@
   // 실패 → 대기 복귀
   function retryFailed(conv) {
     let n = 0;
-    for (const m of conv.messages) if (statusOf(m) === "failed") { setStatus(m, "pending"); n += 1; }
+    for (const m of conv.messages) if (statusOf(m) === "failed") { setStatus(m, "pending"); m.failCount = 0; delete m.skipReason; n += 1; }
+    return n;
+  }
+
+  // 자동 재처리 대상 실패 메시지: 응답 형식 오류(일시적일 수 있음)만, 안전 차단(BLOCKED)·횟수 초과는 사용자가 '다시 시도'할 때만
+  const isAutoRetryable = (m, max) => statusOf(m) === "failed" && m.skipReason !== "BLOCKED" && (m.failCount || 0) < max;
+  const retryableFailed = (conv, max) => (conv?.messages || []).filter((m) => isAutoRetryable(m, max));
+  function reviveFailed(conv, max) {
+    let n = 0;
+    for (const m of conv?.messages || []) if (isAutoRetryable(m, max)) { setStatus(m, "pending"); n += 1; }
     return n;
   }
 
 
   const api = {
-    LIM,
+    LIM, isAutoRetryable, retryableFailed, reviveFailed,
     norm, clip, clone, uniq, // 분석 파일(analysisPrompt/analysisResult) 공유 도우미
     nameKey, characterIdFor, fingerprint, isVolatileId, isTempKey,
     emptyConversation, mergeConversation, migrateConversation, pendingMessages, countStatuses, retryFailed, statusOf, setStatus, STATUSES,

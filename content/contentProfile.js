@@ -71,8 +71,19 @@
   }
 
   // ---------- 프로필 패널 찾기 (클래스 이름에 기대지 않고 구조로) ----------
-  // 구조: 이름 h3 + 같은 패널 안에서 <p>를 직접 자식으로 가진 div(설명)
-  // (확인된 제타 팝업: h3.title16 + div.body1…line-clamp-3 > p…)
+  // 구조(기존·새 형태 공통): 제목 h3 + 같은 패널 안의 '본문 컨테이너'(div, 직접 자식으로 p/blockquote/ul/ol 보유)
+  //  - 기존: h3.title16 + div.body1…line-clamp-3 > p…
+  //  - 새 형태: 본문(div.body1) 안에 소제목 h3(예: "🛡️ …에 대해")·목록·인용문이 함께 있음, dialog 역할 없음
+  // 제목 h3 = 본문 컨테이너 '바깥'에 있는 h3. 본문 안의 h3는 소제목이라 제목 후보에서 제외 (가짜 패널 방지)
+  const BODY_KIDS = new Set(["P", "BLOCKQUOTE", "UL", "OL"]);
+  const hasBodyKid = (d) => [...d.children].some((c) => BODY_KIDS.has(c.tagName));
+
+  // scope 안의 본문 컨테이너 후보 중 가장 바깥 것들 (다른 후보 안에 들어 있는 것 제외)
+  function outerBodies(scope) {
+    const all = [scope, ...scope.querySelectorAll("div")].filter((d) => d.tagName === "DIV" && d.textContent.trim() && hasBodyKid(d)); // scope 자신도 후보 (h3 바로 위가 본문일 때)
+    return all.filter((d) => !all.some((o) => o !== d && o.contains(d)));
+  }
+
   function findPanels(roots = collectRoots()) {
     const panels = [];
     for (const h3 of queryAll(roots, "h3")) {
@@ -80,20 +91,25 @@
       const title = h3.textContent.trim();
       if (!title) continue;
       let scope = h3;
-      let matched = false;
+      let matched = false, isSubheading = false;
       for (let i = 0; i < 6 && scope.parentElement; i++) {
         scope = scope.parentElement;
-        // 채팅 목록까지 올라갔거나 다른 제목이 섞이면 모호 → 중단
-        if (scope.querySelector(SELECTORS.body) || scope.querySelectorAll("h3").length > 1) break;
-        const cands = [...scope.querySelectorAll("div")].filter(
-          (d) => !d.contains(h3) && d.textContent.trim() && [...d.children].some((c) => c.tagName === "P")
-        );
+        // 채팅 목록까지 올라갔으면 모호 → 중단
+        if (scope.querySelector(SELECTORS.body)) break;
+        const bodies = outerBodies(scope);
+        // 이 h3가 본문 컨테이너 안에 있으면 '본문 소제목' → 패널 제목 아님
+        if (bodies.some((d) => d.contains(h3))) { isSubheading = true; break; }
+        const cands = bodies.filter((d) => !d.contains(h3));
         if (!cands.length) continue;
+        // 본문 밖에 제목 h3가 둘 이상이면 모호 → 중단 (본문 안 소제목은 세지 않음)
+        const outside = [...scope.querySelectorAll("h3")].filter((x) => !cands.some((d) => d.contains(x)));
+        if (outside.length > 1) break;
         const desc = cands.find((d) => /\bbody1\b|whitespace-pre-wrap/.test(d.className)) || cands[0];
         panels.push({ title, h3, scope, desc });
         matched = true;
         break;
       }
+      if (isSubheading) continue;
       // 제목은 있고 설명 영역 없음: dialog 안일 때만 '열렸지만 내용 빈 프로필'로 인식
       // (안 보면 팝업이 열려 있는데 '안 열림' 오판 + 닫지도 못함)
       if (!matched) {
@@ -125,14 +141,24 @@
     let scope = panel.desc;
     for (let i = 0; i < 5 && scope; i++) {
       scope = scope.parentElement;
-      if (!scope || scope.querySelector(SELECTORS.body) || scope.querySelectorAll("h3").length > 1) break;
+      if (!scope || scope.querySelector(SELECTORS.body) || scope.contains(panel.h3) && [...scope.querySelectorAll("h3")].filter((x) => !panel.desc.contains(x)).length > 1) break;
       const btn = [...scope.querySelectorAll("button[aria-expanded]")].find((b) => /더보기|접기|more|less/i.test(b.textContent));
       if (btn) return btn;
     }
     return null;
   }
 
-  const readDescription = (panel) => extractParagraphs(panel.desc).join("\n\n");
+  // 목록 항목의 불릿(•)이 별도 문단으로 갈라지면 다음 문단과 합침 (프로필 본문 전용)
+  function readDescription(panel) {
+    const out = [];
+    let bullet = false;
+    for (const t of extractParagraphs(panel.desc)) {
+      if (/^[•·▪◦‣\-*]$/.test(t)) { bullet = true; continue; }
+      out.push(bullet ? `• ${t}` : t);
+      bullet = false;
+    }
+    return out.join("\n\n");
+  }
 
   // 닫기 버튼: dialog(또는 패널 범위) 안의 '라벨 분명한' 버튼만. 아이콘만 있는 버튼은 추측 안 함
   function findCloseButton(panel) {

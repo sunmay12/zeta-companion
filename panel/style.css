@@ -9,7 +9,7 @@
   --text-dim: #9b9ba8;
   --accent: #8b6cff;
   --accent-soft: rgba(139, 108, 255, 0.16);
-  --warm: #ff8fa3;
+  --warm: #ffc3fc;
   --cool: #6cc4ff;
   --neutral: #b7b7c4;
 }
@@ -1792,6 +1792,21 @@ html {
 }
 
 /* ---- 대화 및 분석 관리 (작은 텍스트 + 팝오버) ---- */
+.manage-wrap {
+  margin: 0 16px 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.manage-wrap:has(> .manage[hidden]) {
+  display: none;
+}
+
+.other-jobs:not([hidden])+.manage-wrap {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 .manage {
   position: relative;
   align-self: flex-end;
@@ -2002,4 +2017,784 @@ html {
 .look-list li.is-temp {
   opacity: .75;
   border-style: dashed;
+}
+
+/* 인물 도감형 프로필: 키워드 칩, 외형·기본 정보 2열 그리드, 헤더 핵심 정보 */
+.plain-list.kw-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 6px;
+}
+
+.plain-list.kw-list li {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 4px 12px;
+  margin: 0 0 6px;
+}
+
+.info-item {
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  font-size: 13px;
+  align-items: baseline;
+}
+
+.info-item dt {
+  flex: none;
+  min-width: 2.4em;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.info-item dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.info-item.is-temp {
+  opacity: .75;
+}
+
+.info-item.is-temp dd {
+  font-style: italic;
+}
+
+.char-facts {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+/* 프로필 v2: 헤더(이름·분류·지위) / 외형·기본 정보 / 성격 칩 / 대표 행동 ≤2 / 현재 상태 / 접이식 상세·기본 프로필 */
+.profile-analysis>.sec-title {
+  margin: 12px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.profile-analysis>.sec-title:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.char-position {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.info-label {
+  margin: 8px 0 2px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.info-looks {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.info-temp {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.plain-list.num-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  counter-reset: act;
+}
+
+.plain-list.num-list li {
+  counter-increment: act;
+  position: relative;
+  padding-left: 18px;
+  margin-bottom: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.plain-list.num-list li::before {
+  content: counter(act) ".";
+  position: absolute;
+  left: 0;
+  color: var(--text-dim);
+}
+
+.state-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.profile-analysis>details.profile-detail,
+details.profile-original {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+details.profile-original {
+  border-radius: 0;
+  background: none;
+}
+
+details.profile-original>summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+details.profile-original[open]>summary {
+  margin-bottom: 6px;
+}
+
+.profile-analysis>details.profile-detail>summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* v3: 구분선 제거, 기본 정보는 "라벨: 값" 줄 */
+.profile-analysis>.sec-title {
+  border-top: 0;
+  padding-top: 0;
+  margin: 14px 0 6px;
+}
+
+.profile-analysis>.sec-title:first-child {
+  margin-top: 0;
+}
+
+.profile-analysis>details.profile-detail,
+details.profile-original {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 14px;
+}
+
+.info-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.info-k {
+  color: var(--text-dim);
+}
+
+.info-looks {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.info-line .info-item {
+  display: inline;
+}
+
+/* 인물 목록(친구 목록식) + 바로 아래 펼쳐지는 프로필 */
+.char-card {
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  border-radius: 0;
+}
+
+.char-card.is-user {
+  border-color: var(--border);
+  background: none;
+}
+
+.char-card.is-open {
+  background: var(--surface);
+  border-radius: 12px;
+  border-bottom-color: transparent;
+}
+
+.char-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 8px;
+  margin: 0;
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.char-row:hover {
+  background: var(--surface);
+}
+
+.char-card.is-open>.char-row:hover {
+  background: none;
+}
+
+.char-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.char-row .avatar {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+}
+
+.char-titles {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.char-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.char-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.char-line .chip-row {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.role-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.char-card[data-role="main"] .role-tag {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.char-position {
+  max-width: 100%;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.char-chev {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  border-right: 2px solid var(--text-dim);
+  border-bottom: 2px solid var(--text-dim);
+  transform: rotate(45deg);
+  transition: transform .15s;
+}
+
+.char-card.is-open>.char-row .char-chev {
+  transform: rotate(-135deg);
+}
+
+.char-body {
+  padding: 2px 14px 16px;
+}
+
+.char-body[hidden] {
+  display: none;
+}
+
+.profile-ctl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  margin: 0 0 6px;
+}
+
+.info-grid .info-item {
+  display: block;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.info-grid .info-item.is-wide {
+  grid-column: 1 / -1;
+}
+
+.plain-list.bullet-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.plain-list.bullet-list li {
+  position: relative;
+  padding-left: 14px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.plain-list.bullet-list li::before {
+  content: "•";
+  position: absolute;
+  left: 2px;
+  top: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+/* ===== 프로필 정보 배치 (라벨 왼쪽·값 오른쪽 칸, 외모·이번 장면은 별도 영역) ===== */
+.info-grid .info-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  min-width: 0;
+}
+
+.info-grid .info-item .info-k {
+  color: var(--muted, #9a9aae);
+  flex: none;
+  font-size: 12px;
+}
+
+.info-grid .info-item .info-v {
+  text-align: right;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.info-looks,
+.info-temp {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.info-looks .info-k,
+.info-temp .info-k {
+  color: var(--muted, #9a9aae);
+  font-size: 12px;
+}
+
+.info-looks .info-v,
+.info-temp .info-v {
+  line-height: 1.5;
+}
+
+.profile-analysis .sec-title {
+  margin-top: 14px;
+}
+
+.info-temp .info-v {
+  font-style: normal;
+}
+
+/* ===== 검색창 돋보기 ===== */
+.char-search-box {
+  position: relative;
+  width: 100%;
+}
+
+.char-search-box .search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  color: var(--muted, #9a9aae);
+  pointer-events: none;
+}
+
+.char-search-box .char-search {
+  padding-left: 36px;
+}
+
+/* ---------- step33: 섹션 제목 보라색 / 기본 프로필 버튼 / 필터 pill ---------- */
+.profile-analysis>.sec-title {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* 제목만 보라, 본문은 기존 색 */
+details.profile-original>summary.profile-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: #d9d0ff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+details.profile-original>summary.profile-btn::-webkit-details-marker {
+  display: none;
+}
+
+details.profile-original>summary.profile-btn::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s;
+}
+
+details.profile-original[open]>summary.profile-btn::after {
+  transform: rotate(-135deg) translateY(-1px);
+}
+
+details.profile-original>summary.profile-btn:hover {
+  background: rgba(139, 108, 255, 0.28);
+}
+
+details.profile-original>summary.profile-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+details.profile-original[open]>summary.profile-btn {
+  margin-bottom: 8px;
+}
+
+.role-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.role-tab {
+  flex: none;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.role-tab.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* ---------- step34: 상단 메뉴 pill / 제작자 기본 프로필 중립 버튼 ---------- */
+details.profile-original>summary.profile-btn {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+details.profile-original>summary.profile-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+/* ---------- step35: 제작자 기본 프로필 — 버튼 바로 아래로 이어서 펼쳐지는 하나의 영역 (버튼 모양은 그대로) ---------- */
+details.profile-original {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  margin-top: 14px;
+  padding: 0;
+}
+
+details.profile-original>summary.profile-btn {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  margin: 0;
+}
+
+details.profile-original[open]>summary.profile-btn {
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+details.profile-original> :not(summary) {
+  margin: 0;
+  padding: 10px 12px 0;
+}
+
+details.profile-original> :last-child {
+  padding-bottom: 12px;
+}
+
+details.profile-original .profile-desc {
+  margin: 0;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+details.profile-original .profile-desc+.link-btn,
+details.profile-original .desc-wrap>.link-btn {
+  margin-top: 6px;
+}
+
+.char-position.is-empty {
+  opacity: .55;
+  font-style: normal;
+}
+
+/* 확정 정보 없음 */
+
+/* 다른 채팅방 작업: 작고 별도 영역 (화면 아래 고정, 없으면 숨김) */
+.other-jobs {
+  margin: 4px 16px 12px;
+}
+
+.other-jobs[hidden] {
+  display: none;
+}
+
+.oj-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.oj-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.oj-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.oj-ico {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+
+.oj-ico svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.oj-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oj-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.oj-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.oj-state {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--surface-2);
+  color: var(--text-dim);
+}
+
+.oj-item.is-running .oj-state {
+  color: #cfc3ff;
+  background: rgba(160, 130, 255, 0.14);
+}
+
+.oj-item.is-failed .oj-state {
+  color: #ff8f8f;
+  background: rgba(255, 120, 120, 0.12);
+}
+
+.oj-item.is-paused .oj-state {
+  color: #e6c36a;
+  background: rgba(230, 195, 106, 0.12);
+}
+
+.oj-bar {
+  margin-top: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.oj-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* 채팅 모음 화면: 상세 카드 */
+.other-jobs.is-list .oj-list {
+  gap: 8px;
+}
+
+.other-jobs.is-list .oj-item {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.other-jobs.is-list .oj-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.other-jobs.is-list .oj-sub {
+  font-size: 12px;
+}
+
+.other-jobs.is-list .oj-ico {
+  width: 20px;
+  height: 20px;
+}
+
+/* 방 안: 구분선 + 한 줄 미니 표시 */
+.other-jobs.is-mini .oj-title {
+  display: none;
+}
+
+.other-jobs.is-mini .oj-list {
+  gap: 8px;
+}
+
+.other-jobs.is-mini .oj-name {
+  font-size: 12.5px;
+}
+
+.other-jobs.is-mini .oj-sub {
+  font-size: 11.5px;
 }

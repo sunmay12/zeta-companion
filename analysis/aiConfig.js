@@ -21,7 +21,7 @@
       gemini: Object.freeze({
         model: "gemini-3.1-flash-lite",
         baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-        timeoutMs: 90000,
+        timeoutMs: 90000, // 요청 시작 ~ 응답 본문 파싱 끝까지
         maxOutputTokens: 8192,
         temperature: 0.2,
       }),
@@ -29,13 +29,17 @@
 
     // Provider 무관 분석 동작 설정
     analysis: Object.freeze({
-      maxCharsPerChunk: 18000, // 한 번에 보내는 새 메시지 글자 수 상한 (초과 시 분할 순차 분석)
+      maxCharsPerChunk: 18000, // 한 번에 보내는 새 메시지 글자 수 상한 (초과 시 분할 순차 분석) — 작게 나눠 응답 지연·타임아웃 줄임
       maxMessagesPerChunk: 60,
-      maxChunksPerRun: 12, // 한 실행 최대 요청 수 (무료 한도 보호), 나머지는 다음 분석에서
-      maxRetries: 2, // 서버/네트워크 오류만 재시도
+      maxChunksPerRun: 0, // 0 = 제한 없음 (끝까지 분석). 한도·오류로 멈추면 남은 메시지는 대기 상태로 남아 이어서 분석
+      maxRetries: 2, // 서버/네트워크 오류 재시도 횟수
+      timeoutRetries: 1, // 응답 지연(TIMEOUT) 재시도 횟수 (오래 걸리는 요청을 여러 번 반복하지 않음)
+      rateLimitRetries: 3, // 429 재시도 횟수 (Retry-After 우선)
+      maxRetryWaitMs: 65000, // 이보다 오래 기다려야 하면 재시도 대신 멈추고 체크포인트 저장
       retryBaseMs: 10000,
       requestGapMs: 1500, // 연속 요청 간격
-      previousContextMaxChars: 12000, // 이전 분석 결과 프롬프트 삽입 상한
+      failedAutoRetries: 2, // 응답 형식 오류로 실패 처리된 메시지를 자동으로 다시 시도하는 최대 횟수
+      previousContextMaxChars: 7000, // 이전 분석 결과 프롬프트 삽입 상한 (이번 청크와 관련된 인물·사건·관계만)
       maxProfileChars: 400, // 제타 기본 설정 참고용 삽입 시 인물당 상한
     }),
   });

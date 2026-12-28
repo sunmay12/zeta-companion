@@ -132,6 +132,7 @@ function renderRelations(container, relations) {
   // ----- 화면 상태 -----
   let svg = null, nodeEls = new Map(), edgeEls = [];
   const EDGE_PX = 3; // 모든 관계선 굵기(px)
+  const ARROW_PX = 11; // 모든 화살촉 크기(px) 동일
   const v = { cx: 0, cy: 0, w: 340, fitW: 340, auto: true };
   let anim = null, vpH = 320;
   const vpSize = () => { const r = viewport.getBoundingClientRect(); return { W: r.width || 340, H: r.height || vpH }; };
@@ -140,6 +141,8 @@ function renderRelations(container, relations) {
     const { W, H } = vpSize(), h = (v.w * H) / W;
     svg.setAttribute("viewBox", `${v.cx - v.w / 2} ${v.cy - h / 2} ${v.w} ${h}`);
     svg.style.setProperty("--ew", (EDGE_PX * v.w / W).toFixed(3)); // 선 굵기 화면 기준 고정(줌·그래프 크기 무관)
+    const ap = (ARROW_PX * v.w / W).toFixed(3); // 화살촉도 화면 기준 고정 크기 (줌·그래프 크기 무관)
+    for (const m of svg.querySelectorAll("marker.edge-arrow")) { m.setAttribute("markerWidth", ap); m.setAttribute("markerHeight", ap); }
   };
   const fitTarget = () => {
     const { W, H } = vpSize();
@@ -231,7 +234,7 @@ function renderRelations(container, relations) {
       if (e.from !== sel && e.to !== sel) continue;
       const li = el("li");
       const t = el("div", "gi-line");
-      t.append(tonePill(TONE_COLOR[e.tone] ? e.tone : "neutral"), el("span", "gi-who", `${labelOf.get(e.from) || e.from} → ${labelOf.get(e.to) || e.to}`), el("span", "gi-type", e.label || ""));
+      t.append(tonePill(TONE_COLOR[e.tone] ? e.tone : "neutral"), el("span", "gi-who", `${labelOf.get(e.from) || e.from} ${e.mutual ? "↔" : "→"} ${labelOf.get(e.to) || e.to}`), el("span", "gi-type", e.label || ""));
       li.append(t);
       if (e.desc) li.append(el("p", "gi-desc", e.desc));
       list.append(li);
@@ -262,7 +265,7 @@ function renderRelations(container, relations) {
     // 관계 방향 화살표 (from → to). 톤별 색 마커
     const defs = svgEl("defs");
     for (const [tone, color] of Object.entries(TONE_COLOR)) {
-      const mk = svgEl("marker", { id: `edge-arrow-${tone}`, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
+      const mk = svgEl("marker", { id: `edge-arrow-${tone}`, class: "edge-arrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerUnits: "userSpaceOnUse", markerWidth: ARROW_PX, markerHeight: ARROW_PX, orient: "auto-start-reverse" }); // 선 굵기와 무관한 고정 크기, 끝점=화살촉 끝
       mk.append(svgEl("path", { d: "M0 0 L10 5 L0 10 z", fill: color }));
       defs.append(mk);
     }
@@ -274,7 +277,7 @@ function renderRelations(container, relations) {
     for (const e of lay.edges) {
       const tone = TONE_COLOR[e.tone] ? e.tone : "neutral";
       const g = svgEl("g", { class: `edge${relations.edges[e.index]?.strong ? " is-strong" : ""}`, "data-from": e.from, "data-to": e.to }); // 주인공과 중요한 관계는 굵게
-      g.append(svgEl("path", { d: e.path, class: "edge-line", stroke: TONE_COLOR[tone], [e.reversed ? "marker-start" : "marker-end"]: `url(#edge-arrow-${tone})` }));
+      g.append(svgEl("path", { d: e.path, class: "edge-line", stroke: TONE_COLOR[tone], ...(relations.edges[e.index]?.mutual ? { "marker-start": `url(#edge-arrow-${tone})`, "marker-end": `url(#edge-arrow-${tone})` } : { [e.reversed ? "marker-start" : "marker-end"]: `url(#edge-arrow-${tone})` }) })); // 대칭 관계는 양쪽 화살표
       g.append(svgEl("path", { d: e.path, class: "edge-hit" })); // 넓은 투명 선: 호버·탭 영역
       lineLayer.append(g);
       pending.push({ e, g, tone });
@@ -553,7 +556,7 @@ async function fetchConversation() {
     // 3단계: 프로필 수집용 탭 정보 (방 id는 탭 주소 /rooms/<id>)
     best.response.meta.tabId = tab.id;
     best.response.meta.tabUrl = tab.url;
-    best.response.meta.tabTitle = tab.title || "";
+    best.response.meta.tabTitle = (await window.ZetaRoomJobs?.titleFor(tab.id, ZetaStore.roomIdFromUrl(tab.url))) || ""; // 실제 채팅방 이름 (없으면 빈 값)
     return best.response;
   }
 
@@ -792,7 +795,8 @@ async function copyJson(button) {
 }
 
 let statusTimer = null;
-function setStatus(text, kind = "") {
+const setStatus = (text, kind) => setStatusRaw(text, kind);
+function setStatusRaw(text, kind = "") {
   const status = document.getElementById("load-status");
   status.textContent = text;
   status.className = `source-status${kind ? ` is-${kind}` : ""}`;
@@ -840,7 +844,10 @@ const VERIFY_REASONS = ["INVALID_INDEX", "DUPLICATE_INDEX", "DUPLICATE_ROW_KEY",
 function collectFailText(reason, detail) {
   const why = COLLECT_REASON[reason] || "원인 불명";
   const verify = VERIFY_REASONS.includes(reason) || detail?.stage === "verify" || detail?.stage === "verify-top";
-  return verify ? `대화 순서 확인 단계: ${why}` : detail?.stage === "scan" ? `이전 대화 확인 단계: ${why}` : why;
+  const text = verify ? `대화 순서 확인 단계: ${why}` : detail?.stage === "scan" ? `이전 대화 확인 단계: ${why}` : why;
+  // 개발자 모드: 정확한 사유 코드와 상세값(번호·개수 등 메타 정보만, 대화 내용 없음)을 함께 표시
+  if (document.body.classList.contains("dev-mode") && reason) { let d = ""; try { d = detail ? JSON.stringify(detail).slice(0, 220) : ""; } catch (_) {} return `${text} [${reason}${d ? " " + d : ""}]`; }
+  return text;
 }
 
 // 수집 단계 문구 (content.js progress.phase: bottom → scan → verify → restore → done)
@@ -861,7 +868,7 @@ async function fullCollectConversation(base, onProgress, { attach = false, resum
   const roomId = ZetaStore.roomIdFromUrl(base.meta.tabUrl);
   const send = (type, extra = {}) => chrome.tabs.sendMessage(tabId, { type, ...extra }, { frameId });
   if (!attach) {
-    const start = await send(MSG_COLLECT.start, { roomId, tabId, frameId, resume, ...(anchors ? { anchors, noCheckpoint: true } : {}) }); // 따라잡기: 기존 체크포인트 보존 위해 체크포인트 없이
+    const start = await send(MSG_COLLECT.start, { roomId, roomTitle: (await window.ZetaRoomJobs?.titleFor(tabId, roomId)) || "", tabId, frameId, resume, ...(anchors ? { anchors, noCheckpoint: true } : {}) }); // 따라잡기: 기존 체크포인트 보존 위해 체크포인트 없이
     if (!start?.ok) throw new Error(start?.error?.message || "전체 수집을 시작하지 못했어요.");
     if (start.reused && start.sameRoom === false) throw new Error("다른 채팅방의 수집이 아직 진행 중이에요. 끝난 뒤 다시 눌러 주세요.");
   }
@@ -882,14 +889,19 @@ async function fullCollectConversation(base, onProgress, { attach = false, resum
 
 function setupChatLoader(activateTab) {
   const button = document.getElementById("load-chat");
-  const cancelBtn = document.getElementById("collect-cancel");
-  cancelBtn.addEventListener("click", () => { state.cancelCollect = true; cancelBtn.disabled = true; setStatus("수집을 중단하는 중…"); });
+  // 수집 중단: 별도 버튼 없이 메인 버튼이 "수집 중단"으로 전환됨 (analysisUi.mainModel)
+  const cancelCollect = () => { state.cancelCollect = true; setStatusRaw("수집을 중단하는 중…", ""); window.ZetaAnalysis?.updateMainButton?.(); };
   const CS = () => window.ZetaCollectStore;
   const handledJobs = new Set();
   // opts.attach: 진행 중인 작업에 붙기 / opts.adopt: 패널이 없는 동안 끝난 작업 결과 가져오기
   async function runLoad(opts = {}) {
     if (state.loading || window.ZetaCharacters?.isBusy()) return;
     state.loading = true;
+    const startTab = await getActiveTab().catch(() => null);
+    const runRoom = startTab && isZetaUrl(startTab.url) ? ZetaStore.roomIdFromUrl(startTab.url) : null;
+    state.loadRoom = runRoom; // 이 작업이 속한 방 (다른 방으로 이동해도 바뀌지 않음)
+    const inRoom = () => !runRoom || !window.ZetaRoomJobs || window.ZetaRoomJobs._current() === runRoom || window.ZetaRoomJobs._current() === null;
+    const setStatus = (text, kind) => { if (inRoom()) setStatusRaw(text, kind); }; // 다른 방에서는 이 작업의 안내 문구를 현재 화면에 쓰지 않음 (다른 채팅방 작업 영역이 대신 표시)
     state.collectLoaded = null;
     window.ZetaAnalysis?.renderStats?.();
     button.disabled = true;
@@ -902,7 +914,7 @@ function setupChatLoader(activateTab) {
       // 5단계: 처음/"전체 다시 확인"이면 위로 스크롤해 처음까지 수집, 이후엔 현재 화면의 새 메시지만
       if (!opts.adopt && window.ZetaAnalysis && (opts.attach || (await window.ZetaAnalysis.needsFullScan(data, state.forceFull)))) {
         state.cancelCollect = false;
-        cancelBtn.hidden = false;
+        state.collecting = true; window.ZetaAnalysis?.updateMainButton?.(); // 메인 버튼 → 수집 중단
         let resume = false, anchors = null;
         if (!opts.attach && roomId && CS()) {
           anchors = (await window.ZetaAnalysis?.catchupAnchors?.(data, state.forceFull)) || null; // 저장분이 있으면 새 메시지만 따라잡기
@@ -917,7 +929,7 @@ function setupChatLoader(activateTab) {
           console.error("[Zeta Companion] 전체 수집 실패:", err?.message);
           data.meta.fullCollect = { complete: false, reason: "COLLECT_FAILED", loaded: data.messages.length, message: err?.message };
         } finally {
-          cancelBtn.hidden = true;
+          state.collecting = false;
           state.forceFull = false;
         }
       }
@@ -937,10 +949,10 @@ function setupChatLoader(activateTab) {
       state.error = toUiError(err);
       setStatus(state.error.message, "error");
     } finally {
-      state.loading = false;
+      state.loading = false; state.loadRoom = null;
       state.collectLoaded = null;
       button.disabled = false;
-      cancelBtn.disabled = false; cancelBtn.hidden = true;
+      state.collecting = false;
       renderChat();
       refreshNotice(); // 탭은 그대로 유지 (대화 기록은 개발자용)
       // 3단계: 대화 로드 후 프로필 자동 수집 (백그라운드, 대기 안 함)
@@ -990,10 +1002,14 @@ function setupChatLoader(activateTab) {
         handledJobs.add(cur.jobId);
         const saved = await CS().load(roomId);
         if (saved?.messages.length) {
-          const base = { ok: true, messages: saved.messages, meta: { ...(cur.contentMeta || {}), jobId: cur.jobId, fullCollect: cur.fullCollect, tabId: tab.id, frameId: cur.frameId, tabUrl: tab.url, tabTitle: tab.title || "" } };
+          const base = { ok: true, messages: saved.messages, meta: { ...(cur.contentMeta || {}), jobId: cur.jobId, fullCollect: cur.fullCollect, tabId: tab.id, frameId: cur.frameId, tabUrl: tab.url, tabTitle: window.ZetaRoomJobs?.titleOf(roomId) || "" } };
           await runLoad({ adopt: base });
         }
       } else if (CS().RESUMABLE.includes(cur.state)) {
+        // 안내 문구는 지금 화면의 방과 작업의 방이 같을 때만
+        const nowTab = await getActiveTab();
+        const nowRoom = nowTab?.id && isZetaUrl(nowTab.url) ? ZetaStore.roomIdFromUrl(nowTab.url) : null;
+        if (nowRoom !== roomId || (cur.roomId && cur.roomId !== roomId)) return;
         setStatus(`모은 ${cur.count}개는 저장돼 있어요. (${collectFailText(cur.reason, cur.detail)})`, "error");
       }
     } catch (err) {
@@ -1020,8 +1036,14 @@ function setupChatLoader(activateTab) {
     const act = state.forceFull ? "load" : button.dataset.action;
     if (act === "analyze") window.ZetaAnalysis?.analyzeNow();
     else if (act === "retry") window.ZetaAnalysis?.retryNow();
+    else if (act === "cancel") window.ZetaAnalysis?.cancelNow(); // AI 분석 중단 (수집 중단과 별개)
+    else if (act === "cancel-collect") cancelCollect(); // 대화 수집 중단
     else if (act === "settings") showSettings();
     else if (act !== "none") runLoad();
+  });
+  window.ZetaRoomJobs?.onRoomChange((room) => { // 방이 바뀌면 이전 방의 상태 문구·수집 중단 버튼이 남지 않게 정리 (새 방의 상태는 아래 복구가 다시 채움)
+    if (state.loadRoom && state.loadRoom === room) return; // 작업 중이던 방으로 돌아옴 → 그대로
+    setStatusRaw("", ""); window.ZetaAnalysis?.updateMainButton?.();
   });
   restoreCollect();
   let restoreTimer = null;

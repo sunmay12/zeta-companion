@@ -53,7 +53,7 @@
     if (isRunning(cur)) { // 이미 진행 중: 새로 시작하지 않고 기존 작업 상태 반환
       return { ok: true, jobId: cur.id, reused: true, roomId: cur.roomId, sameRoom: !opts.roomId || !cur.roomId || opts.roomId === cur.roomId, progress: cur.progress };
     }
-    const { maxSteps = 600, timeLimitMs, roomId = null, tabId = null, frameId = null, resume = false, jobId = null, anchors = null, noCheckpoint = false } = opts;
+    const { maxSteps = 600, timeLimitMs, roomId = null, tabId = null, frameId = null, resume = false, jobId = null, anchors = null, noCheckpoint = false, roomTitle = "" } = opts;
     const job = {
       id: jobId || `${Date.now()}`, roomId, tabId, frameId, state: "running", cancel: false, attempt: 1,
       progress: { loaded: 0, steps: 0, atTop: false, phase: "bottom" }, result: null, error: null, maxSteps, timeLimitMs,
@@ -74,7 +74,7 @@
             seeded = { ids: saved.ids, nChunks: saved.nChunks };
           }
         }
-        writer = S.createWriter(roomId, { jobId: job.id, roomId, tabId, frameId, startedAt: Date.now(), attempt: job.attempt }, undefined, seeded);
+        writer = S.createWriter(roomId, { jobId: job.id, roomId, roomTitle: String(roomTitle || "").slice(0, 80), tabId, frameId, startedAt: Date.now(), attempt: job.attempt }, undefined, seeded);
         await writer.flush(job.seed || [], { state: "running", reason: null, phase: "bottom" }, true);
       } catch (err) { console.debug("[Zeta Companion] 체크포인트 준비 실패:", err?.message); writer = null; }
     }

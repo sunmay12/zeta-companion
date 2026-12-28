@@ -27,19 +27,29 @@
     }
   }
 
+  let lastRefreshAt = 0, trailingRefresh = null, analyzingSince = 0;
   function buildService() {
     return window.AnalysisService.createService({
       store: window.AiStore, core: Core, adapter: window.ModelAdapter, config: window.ZetaAIConfig,
       getProfiles,
-      onChange: (roomId) => { if (roomId === view.roomId) refresh(); },
+      onChange: (roomId, st) => { // 분석 중 진행 알림은 1.5초에 한 번만 화면 갱신 (저장소 재조회 줄임), 상태가 바뀌는 순간은 즉시
+        window.ZetaRoomJobs?.noteAi(roomId, st, roomId === view.roomId ? view.tabTitle : window.ZetaRoomJobs.titleOf(roomId)); // 다른 방 작업도 기록 (표시는 roomJobs가 담당)
+        if (roomId !== view.roomId) return;
+        const wait = st?.state === "analyzing" ? 1500 - (Date.now() - lastRefreshAt) : 0;
+        if (wait <= 0) { clearTimeout(trailingRefresh); trailingRefresh = null; lastRefreshAt = Date.now(); refresh(); }
+        else if (!trailingRefresh) trailingRefresh = setTimeout(() => { trailingRefresh = null; lastRefreshAt = Date.now(); refresh(); }, wait);
+      },
     });
   }
 
   async function currentRoomId() {
     try {
       const tab = await getActiveTab();
-      view.tabTitle = tab?.title || "";
-      return tab && isZetaUrl(tab.url) ? ZetaStore.roomIdFromUrl(tab.url) : null;
+      const rid = tab && isZetaUrl(tab.url) ? ZetaStore.roomIdFromUrl(tab.url) : null;
+      const J = window.ZetaRoomJobs;
+      view.tabTitle = rid ? J?.titleOf(rid) || "" : ""; // 실제 채팅방 이름 (tab.title 은 사이트명이라 사용 안 함)
+      if (rid) J?.ensureTitle(tab.id, rid, (t) => { if (view.roomId === rid || view.roomId == null) { view.tabTitle = t; renderRoomTitle(); } });
+      return rid;
     } catch {
       return null;
     }
@@ -56,11 +66,13 @@
         const roomId = await currentRoomId();
         if (roomId !== view.roomId) view.error = null;
         view.roomId = roomId;
+        window.ZetaRoomJobs?.setCurrent(roomId); // 현재 방 기준으로 "다른 채팅방 작업" 갱신
         view.settings = await window.AiStore.getSettings();
         if (roomId) {
           [view.conv, view.analysis, view.status] = await Promise.all([
             window.AiStore.loadConversation(roomId), window.AiStore.loadAnalysis(roomId), service.status(roomId),
           ]);
+          if (view.status?.state === "analyzing") analyzingSince ||= Date.now(); else analyzingSince = 0; // 시작 직후 연타가 곧바로 중단이 되지 않게
           view.userProfile = await loadUserProfile(roomId);
           view.charImages = await loadCharImages(roomId);
           view.roles = await window.AiStore.loadRoles(roomId); // 사용자 지정 주연/조연 (분석과 별도 저장)
@@ -86,11 +98,14 @@
   }
 
   // 분석한 대화 = 분석 결과가 저장된 전체 대화방 수 / 등장인물 = 현재 대화방 인물 카드 수 (실제 저장 데이터)
+  let roomsCache = null;
   async function countAnalyzedRooms() {
+    if (roomsCache != null && view.status?.state === "analyzing") return roomsCache; // 분석 중에는 전체 저장소를 다시 훑지 않음
     try {
       const all = await chrome.storage.local.get(null);
       let n = 0;
       for (const [k, v] of Object.entries(all || {})) if (k.startsWith("zc:analysis:") && v && ((v.characters || []).length || v.story?.summary)) n++;
+      roomsCache = n;
       return n;
     } catch { return 0; }
   }
@@ -175,14 +190,16 @@
     const setupNeeded = st?.state === "setup" && (st.pending > 0 || !hasAnalysis());
     if (view.error) { chip = "분석 실패"; kind = "error"; text = "분석이 중단됐어요. 기존 결과는 유지되어 있어요."; tech = view.error; }
     else if (S.loading) { chip = "수집 중"; kind = "busy"; text = "대화를 불러오고 있어요."; }
+    else if (st?.state === "cancelling") { chip = "중단 중"; kind = "busy"; text = "분석을 멈추고 있어요."; }
     else if (st?.state === "analyzing") {
       const p = st.progress;
       chip = "분석 중"; kind = "busy";
-      text = `AI가 대화를 분석하고 있어요.${p ? ` (${p.done}/${p.total})` : ""}`;
+      text = p?.waitingMs ? `사용량 한도로 잠시 기다리는 중이에요. (${p.done}/${p.total})` : `AI가 대화를 분석하고 있어요.${p ? ` (${p.done}/${p.total})` : ""}`;
     }
+    else if (st?.state === "new-messages" && st.cancelled) { chip = "분석 중단"; kind = "warn"; text = "분석이 중단되었습니다. 완료된 결과는 저장되어 있습니다."; }
     else if (paused || st?.state === "collection-incomplete") { chip = "수집 중단"; kind = "warn"; text = "수집이 일시 중단됐어요."; tech = cp?.reason || st?.sync?.reason || ""; }
     else if (setupNeeded) { chip = "설정 필요"; kind = "idle"; text = "AI 분석을 사용하려면 설정이 필요해요."; }
-    else if (st?.state === "failed") { chip = "분석 실패"; kind = "error"; text = "분석이 중단됐어요. 기존 결과는 유지되어 있어요."; tech = st.error?.message || "알 수 없는 오류"; }
+    else if (st?.state === "failed") { chip = "분석 실패"; kind = "error"; text = `분석이 중단됐어요. 기존 결과는 유지되어 있어요.${st.checkpoint?.remaining ? ` 남은 ${st.checkpoint.remaining}개는 이어서 분석할 수 있어요.` : ""}`; tech = st.error?.message || "알 수 없는 오류"; }
     else if (st?.state === "new-messages") {
       if (st.mode === "initial") { chip = "대화 수집 완료"; kind = "ok"; text = "AI 분석을 시작할 수 있어요."; }
       else { chip = "새 대화"; kind = "warn"; text = `새 대화 ${st.pending}개가 있어요.`; }
@@ -226,8 +243,7 @@
   function renderRoomTitle() {
     const t = $("room-title");
     if (!t) return;
-    const raw = (view.conv?.title || view.tabTitle || "").trim();
-    const name = raw.split(/\s+[|\-–·]\s+/)[0].trim() || (view.roomId ? "현재 대화방" : "");
+    const name = window.ZetaRoomJobs?.cleanTitle(view.tabTitle) || window.ZetaRoomJobs?.cleanTitle(view.conv?.title) || (view.roomId ? "현재 대화방" : "");
     t.textContent = view.roomId ? name : "";
     t.hidden = !view.roomId;
     const es = $("empty-state");
@@ -256,9 +272,12 @@
     const S = typeof state !== "undefined" ? state : {};
     const cs = window.ZetaCollectStore;
     const fresh = (ms) => cp && Date.now() - (cp.updatedAt || 0) < ms;
+    if (S.loading && S.collecting && S.loadRoom && S.loadRoom === view.roomId) return S.cancelCollect ? { label: "수집 중단 중...", action: "none", disabled: true } : { label: "수집 중단", action: "cancel-collect", disabled: false }; // 이 방의 수집만 (다른 방·AI 분석과 독립)
     if (S.loading) return { label: "대화 불러오는 중...", action: "none", disabled: true }; // B
     if (window.ZetaCharacters?.isBusy?.()) return { label: "인물 정보 정리 중...", action: "none", disabled: true };
-    if (view.working || st?.state === "analyzing") return { label: "AI 분석 중...", action: "none", disabled: true }; // C
+    if (st?.state === "cancelling") return { label: "중단 중...", action: "none", disabled: true }; // 요청 취소·정리 중
+    if (st?.state === "analyzing") return { label: "분석 중단", action: "cancel", disabled: false }; // AI 분석에만 적용 (대화 수집 중단과 별개)
+    if (view.working) return { label: "AI 분석 중...", action: "none", disabled: true }; // 분석 시작 직전(서비스 실행 전)
     if (S.pipelineBusy) return { label: "인물 정보 정리 중...", action: "none", disabled: true }; // 프로필→분석 사이 틈
     // 패널이 없는 동안 진행·완료된 수집(복구 대기 중)도 불러오는 중으로 표시
     if (cp && ((["running", "verifying"].includes(cp.state) && fresh(8000)) || (cp.state === "complete" && fresh(15000))))
@@ -267,6 +286,7 @@
     if (st?.state === "collection-incomplete") return { label: "대화 다시 불러오기", action: "load", disabled: false }; // G
     if (st?.state === "setup" && (st.pending > 0 || !hasAnalysis())) return { label: "AI 설정하기", action: "settings", disabled: false }; // 설정 필요 (분석 완료와 구분)
     if (st?.state === "failed" || (view.error && st?.pending > 0)) return { label: "이어서 분석하기", action: "retry", disabled: false }; // H
+    if (st?.state === "new-messages" && st.cancelled) return { label: "이어서 분석하기", action: "analyze", disabled: false }; // 중단한 분석 이어서
     if (st?.state === "new-messages") return st.mode === "initial" ? { label: "AI 분석하기", action: "analyze", disabled: false } : { label: "새 대화 분석하기", action: "analyze", disabled: false }; // D / E
     if (st && (st.state === "done" || st.state === "setup")) return { label: "대화 새로 불러오기", action: "load", disabled: false }; // F
     return { label: "대화 불러오기", action: "load", disabled: false }; // A
@@ -289,7 +309,7 @@
     const st = view.status;
     const hasConv = (view.conv?.messages?.length || 0) > 0;
     const hasCp = !!(view.cp && view.cp.count > 0);
-    const busy = !!(m && m.disabled) || !!S.loading;
+    const busy = !!(m && (m.disabled || m.action === "cancel")) || !!S.loading; // 분석 중(중단 버튼 표시)에도 관리 항목 비활성
     const items = [];
     if (m && m.action === "settings" && hasConv) // AI 설정이 필요한 동안에도 재수집 가능
       items.push({ name: "대화 새로 불러오기", desc: "새 메시지를 확인하고 대화를 다시 불러와요.", off: busy, run: () => { const b = $("load-chat"); if (b && !b.disabled) { b.dataset.action = "load"; b.click(); } } });
@@ -342,6 +362,13 @@
     if (view.working || view.status?.state === "analyzing") return;
     view.working = true; updateMainButton();
     try { await retryFailed(); } finally { view.working = false; updateMainButton(); }
+  }
+
+  // 분석 중단: 실행 중인 요청·재시도 대기를 취소 (결과 정리가 끝나면 서비스가 상태를 갱신)
+  async function cancelNow() {
+    if (!view.roomId) return;
+    if (analyzingSince && Date.now() - analyzingSince < 800) return; // 분석 시작 직후 연속 클릭 무시
+    if (service.cancel(view.roomId)) { try { view.status = await service.status(view.roomId); } catch { /* 다음 갱신에서 반영 */ } updateMainButton(); renderStatus(); }
   }
 
   async function resetAnalysis() {
@@ -576,7 +603,7 @@
     const s = view.analysis.story;
     // 사건은 근거 메시지의 현재 대화 순서로 정렬 (과거 메시지가 늦게 끼어도 시간순 유지)
     const ordNow = (e) => Math.max(-1, ...(e.evidence || []).map((id) => msgById().get(id)?.order ?? -1));
-    const events = view.analysis.events.slice().sort((a, b) => ordNow(a) - ordNow(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    const events = Core.pickMajorEvents(view.analysis.events).slice().sort((a, b) => ordNow(a) - ordNow(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
 
     const summary = el("article", "card");
     summary.append(el("h3", "card-title", "지금까지의 이야기"));
@@ -585,16 +612,18 @@
 
     const evCard = el("article", "card");
     evCard.append(el("h3", "card-title", "주요 사건"));
+    { const all = view.analysis.events.filter((e) => !e.hidden).length; if (all > events.length) evCard.append(el("p", "profile-meta dev-only", `핵심 ${events.length}개만 표시 (저장된 사건 ${all}개)`)); }
     if (events.length) {
       const list = el("ol", "timeline");
       for (const e of events) {
         const li = el("li");
         const ttl = el("strong", "", e.title);
+        if (e.status === "planned") ttl.append(el("span", "count-chip", "예정"));
         if (e.needsReview) ttl.append(reviewTag());
         li.append(ttl);
         if (e.description) li.append(el("span", "", e.description));
         const ev = evidenceNode(e.evidence);
-        if (ev) li.append(ev);
+        if (ev) { ev.classList.add("dev-only"); li.append(ev); } // 관련 대화 보기는 개발자 모드에서만 (근거 데이터는 그대로)
         list.append(li);
       }
       evCard.append(list);
@@ -605,17 +634,17 @@
     cur.append(el("h3", "card-title", "현재 상황"));
     cur.append(el("p", "", s.currentSituation || "아직 정보가 부족해요."));
     const cev = evidenceNode(s.currentSituationEvidence);
-    if (cev) cur.append(cev); else if (s.currentSituation) cur.append(el("p", "profile-meta dev-only", "근거 메시지가 연결되지 않았어요."));
+    if (cev) { cev.classList.add("dev-only"); cur.append(cev); } else if (s.currentSituation) cur.append(el("p", "profile-meta dev-only", "근거 메시지가 연결되지 않았어요."));
     panel.append(cur);
 
     const ch = el("article", "card");
     ch.append(el("h3", "card-title", "최근 달라진 점"));
-    if (s.recentChanges.length) {
+    if (Core.displayChanges(view.analysis).length) {
       const ul = el("ul", "plain-list");
-      for (const c of s.recentChanges) {
+      for (const c of Core.displayChanges(view.analysis)) { // 의미 중복 통합·현재 상황과 겹치는 것 제외·중요한 변화 최대 3개 (나머지는 데이터에 보관)
         const li = el("li", "", c.text);
         const ev = evidenceNode(c.evidence);
-        if (ev) li.append(ev);
+        if (ev) { ev.classList.add("dev-only"); li.append(ev); } // 관련 대화 보기는 개발자 모드에서만 (근거 데이터는 그대로)
         ul.append(li);
       }
       ch.append(ul);
@@ -629,7 +658,12 @@
     ["warm", /호감|연인|사랑|애정|가족|친구|우호|친밀|부부|형제|자매|연모|짝사랑/],
     ["cool", /협력|동료|동맹|조력|상하|신뢰|고용|주종|스승|제자|보호|충성|집사|상관|부하/],
   ];
-  const toneOf = (type) => (TONES.find(([, re]) => re.test(type)) || [null, null])[0] || "neutral";
+  // AI가 정한 tone 우선, 없으면(옛 데이터) 단어 목록으로 예비 판정
+  const toneOf = (r) => {
+    if (r && ["warm", "cool", "neutral", "hostile"].includes(r.tone)) return r.tone;
+    const type = typeof r === "string" ? r : r?.type || "";
+    return (TONES.find(([, re]) => re.test(type)) || [null, null])[0] || "neutral";
+  };
 
   function renderRelationsTab() {
     const panel = $("panel-relations");
@@ -664,7 +698,7 @@
       const base = { id: nameKey(n), label: dispName(n), ...(isKeyChar(c) ? { key: true } : {}) };
       return image ? { ...base, image } : base;
     });
-    const edges = shownRels.map((r) => ({ from: nameKey(r.from), to: nameKey(r.to), label: r.type, tone: toneOf(r.type), desc: r.description || "", ...(isKeyEdge(r) ? { strong: true } : {}) }));
+    const edges = shownRels.map((r) => ({ from: nameKey(r.from), to: nameKey(r.to), label: Core.relTypeFor ? Core.relTypeFor(r, view.analysis) : r.type, tone: toneOf(r), desc: r.description || "", ...(r.directed === false ? { mutual: true } : {}), ...(isKeyEdge(r) ? { strong: true } : {}) }));
     const protoId = view.userProfile?.name ? nameKey(view.userProfile.name) : null; // 주인공
     const centerId = protoId && nodes.some((n) => n.id === protoId) ? protoId : null;
     renderRelations(panel, { nodes, edges, centerId });
@@ -674,9 +708,10 @@
     for (const r of shownRels) {
       const item = el("div", "rel-item");
       const head = el("div", "rel-head");
-      head.append(el("strong", "", `${dispName(r.from)} → ${dispName(r.to)}`), el("span", `status-chip is-${toneOf(r.type) === "hostile" ? "error" : "idle"}`, r.type));
+      head.append(el("strong", "", `${dispName(r.from)} ${r.directed === false ? "↔" : "→"} ${dispName(r.to)}`), el("span", `status-chip is-${toneOf(r) === "hostile" ? "error" : "idle"}`, Core.relTypeFor ? Core.relTypeFor(r, view.analysis) : r.type));
       head.append(el("span", "count-chip dev-only", r.confidence === "high" ? "확실" : "비교적 확실"));
       if (r.disputed) head.append(el("span", "status-chip is-warn", "엇갈린 해석 있음"));
+      if (r.dirReview) head.append(el("span", "status-chip is-warn dev-only", "방향 확인 필요")); // 옛 데이터: 반대 방향 주장 있음, 자동 변경 안 함
       if (r.needsReview) head.append(reviewTag());
       item.append(head);
       if (r.description) item.append(el("p", "rel-desc", r.description));
@@ -793,24 +828,48 @@
     }
     return box;
   }
+  // AI 분석 완료 판단 (메시지 수·제작자 기본 프로필 유무로 판단하지 않음): 대화 근거가 있는 분석 결과가 2종류 이상이고, 첫 분석이 끝난 뒤일 때만
+  // 종류: 통합 프로필(요약+특징/행동), 개별 특징, 관찰 행동, 현재 상태, 대화에서 확인된 외형·기본 정보(제작자 설정 출처 제외), 주인공과의 관계
+  function isAnalysisDone(ch) {
+    if (!ch || !view.analysis?.analysisState?.initialAnalysisCompleted) return false;
+    const p = ch.profile;
+    const signals = [
+      !!(p && p.summary && ((p.coreTraits || []).length || (p.keyActions || []).length)),
+      (ch.traits || []).length > 0,
+      (ch.observedActions || []).length > 0,
+      !!ch.currentState,
+      (ch.appearance || []).some((x) => x.source !== "profile"),
+      !!ch.protagRel,
+    ].filter(Boolean).length;
+    return signals >= 2;
+  }
   // 카드에 분류·검색용 정보 달기 (characters.js / 아래 extra 카드 공용)
   function decorateCard(card, rec) {
     const ch = analysisCharFor(rec);
+    card.dataset.analyzed = isAnalysisDone(ch) ? "1" : "0"; // 정렬 최우선 기준
     const names = [rec.name, ...(ch ? [ch.name, ch.realName?.text, ch.title, ...(ch.aliases || []), ...(ch.honorifics || [])] : [])].map(nameKey).filter(Boolean);
     card.dataset.names = uniqKeys(names).join("|");
     if (ch?.realName) { const h = card.querySelector(".char-name"); if (h) h.textContent = displayNameOf(ch); } // 확인된 이름으로 표시
+    // 목록 줄: 이름 · 분류 태그 · 대표 직위/신분 하나 (공통 정규화 함수 ZetaFacts.repTitle: 나이·성별·키·프로필 첫 줄 금지, 없으면 표시 안 함)
+    const aiRanks = (ch?.appearance || []).filter((x) => x.kind === "rank").map((x) => x.text);
+    const jobs = (ch?.appearance || []).filter((x) => x.kind === "job").map((x) => x.text);
+    const gd = Core.guardFor && view.analysis ? Core.guardFor(view.analysis) : null;
+    const posText = window.ZetaFacts?.repTitle ? window.ZetaFacts.repTitle({ description: rec.originalProfile?.description || "", aiRanks, position: ch?.profile?.position || "", title: ch?.title || "", jobs, aiTitle: ch?.profile?.subtitle?.text || "", chatJobs: (ch?.appearance || []).filter((x) => x.kind === "job" && x.source !== "profile").map((x) => x.text), exclude: [...(ch?.traits || []).map((t) => t.text), ...(ch?.profile?.coreTraits || []).map((t) => t.text), ...(ch?.appearance || []).filter((x) => !["job", "rank", "group", "affiliation"].includes(x.kind)).map((x) => x.text)], view: ch ? infoOrgView(ch, rec.originalProfile?.description || "", gd) : null }) : "";
+    if (!card.querySelector(".char-position")) { // 모든 인물 행에 부제 줄을 둠: 확정 정보가 없으면 중립 문구(추측·생성 없음)
+      const sp = el("span", `char-position${posText ? "" : " is-empty dev-only"}`, posText || "역할 미확인"); // 확인된 정보 없음 → 개발자 모드에서만 표시
+      card.querySelector(".char-titles")?.append(sp);
+    } else if (posText && card.querySelector(".char-position.is-empty")) { const sp = card.querySelector(".char-position.is-empty"); sp.textContent = posText; sp.classList.remove("is-empty", "dev-only"); }
     if (roleTabsOn()) {
       const info = roleInfo(ch);
       const role = ch ? info.role : rec.isUser ? "main" : "supporting";
       card.dataset.role = role;
+      let row = card.querySelector(".chip-row");
+      if (!row) { row = el("span", "chip-row"); card.querySelector(".char-line")?.append(row); }
+      row.prepend(el("span", "count-chip role-tag", ROLE_LABEL[role]));
       if (ch) {
-        let row = card.querySelector(".chip-row");
-        if (!row) { row = el("div", "chip-row"); card.querySelector(".char-titles")?.append(row); }
-        const chips = identityChips(ch);
-        row.prepend(roleControl(ch), ...chips); // [분류] [직책/이름 미확인] [주인공과의 관계]
-      } else {
-        const row = card.querySelector(".chip-row");
-        if (row) row.prepend(el("span", "count-chip", ROLE_LABEL[role]));
+        const ctl = el("div", "profile-ctl");
+        ctl.append(roleControl(ch), ...identityChips(ch).filter((c) => c.classList.contains("rel-chip")));
+        card.querySelector(".char-body")?.prepend(ctl);
       }
     }
     return card;
@@ -853,7 +912,16 @@
     input.setAttribute("aria-label", "인물 이름 검색");
     input.autocomplete = "off";
     input.value = view.query;
-    wrap.append(input);
+    // 검색창 왼쪽 돋보기 아이콘 (입력 동작은 그대로, 아이콘은 클릭을 가로채지 않음)
+    const box = el("div", "char-search-box");
+    const NS = "http://www.w3.org/2000/svg", icon = document.createElementNS(NS, "svg");
+    icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("class", "search-icon"); icon.setAttribute("aria-hidden", "true");
+    const ring = document.createElementNS(NS, "circle"); ring.setAttribute("cx", "11"); ring.setAttribute("cy", "11"); ring.setAttribute("r", "7");
+    const handle = document.createElementNS(NS, "line"); handle.setAttribute("x1", "16.5"); handle.setAttribute("y1", "16.5"); handle.setAttribute("x2", "21"); handle.setAttribute("y2", "21");
+    for (const n of [ring, handle]) { n.setAttribute("fill", "none"); n.setAttribute("stroke", "currentColor"); n.setAttribute("stroke-width", "2"); n.setAttribute("stroke-linecap", "round"); }
+    icon.append(ring, handle);
+    box.append(icon, input);
+    wrap.append(box);
     let tabsHost = null;
     if (tabsOn) { tabsHost = el("div", "role-tabs-host"); wrap.append(tabsHost); }
     const note = el("p", "profile-empty char-filter-note");
@@ -887,16 +955,8 @@
     return input;
   }
 
-  function displayLooks(ch, max = 6) {
-    const app = ch.appearance || [];
-    const perm = app.filter((x) => x.persistence !== "temporary").slice(-max);
-    const out = perm.map((x) => ({ text: x.text }));
-    if (out.length < 3) for (const x of app.filter((y) => y.persistence === "temporary").slice(-(3 - out.length))) out.push({ text: x.text, temporary: true });
-    return out.slice(0, max);
-  }
-
   // "자세히"에만 들어가는 신원·외모·관계 기록 (기본 화면은 간결 유지)
-  const hasIdentityDetail = (ch) => !!((ch.honorifics || []).length || (ch.nameCandidates || []).length || ch.realName || (ch.appearance || []).some((x) => x.persistence !== "permanent") || (ch.appearanceConflicts || []).length || (ch.appearanceHistory || []).length || ch.protagRel);
+  const hasIdentityDetail = (ch) => !!((ch.honorifics || []).length || (ch.nameCandidates || []).length || ch.realName || (ch.appearance || []).length || (ch.appearanceConflicts || []).length || (ch.appearanceHistory || []).length || ch.protagRel);
   function renderIdentityDetail(det, ch, section) {
     const list = (items) => { const ul = el("ul", "evidence-list"); for (const t of items) ul.append(el("li", "", t)); det.append(ul); };
     if (ch.realName || (ch.honorifics || []).length || ch.title) {
@@ -909,10 +969,10 @@
       list(ch.nameCandidates.map((x) => `${x.text}${x.reason ? ` — ${x.reason}` : ""}`));
     }
     const temp = (ch.appearance || []).filter((x) => x.persistence !== "permanent");
-    if (temp.length || (ch.appearanceConflicts || []).length || (ch.appearanceHistory || []).length) {
-      section("외모 기록");
+    if ((ch.appearance || []).length || (ch.appearanceConflicts || []).length || (ch.appearanceHistory || []).length) {
+      section("외형·기본 정보 근거·기록");
       const rows = [...temp.map((x) => `일시적: ${x.text}`), ...(ch.appearanceConflicts || []).map((x) => `다른 묘사(확인 필요): ${x.text}`), ...(ch.appearanceHistory || []).map((x) => `이전: ${x.text}`)];
-      list(rows);
+      if (rows.length) list(rows);
       const ev = evidenceNode((ch.appearance || []).flatMap((x) => x.evidence), "외모 근거");
       if (ev) det.append(ev);
     }
@@ -927,49 +987,136 @@
   }
 
   // 기본 화면: 요약 → 성격과 특징(3~5) → 대표 행동(≤3) → 현재 상태. 근거·개별 관찰·이전 상태는 "자세히" 안에 접어 둠 (데이터는 그대로)
-  function renderCharacterAnalysis(container, ch) {
+  // 표시용 외형·기본 정보: 기본 정보(나이·키·몸무게·가문 등)는 2열 그리드, 외모는 문장형으로 그 아래, 일시적 묘사는 "이번 장면" 한 줄. AI 분석 데이터만 사용(제타 기본 프로필과 섞지 않음)
+  // 기본 정보 칸(순서 고정). 값은 대화에서 확인된 것 → AI가 기본 프로필에서 옮긴 것 → 기본 프로필 원문의 "라벨: 값" 순으로 사용
+  const FACT_ROWS = [["age", "나이"], ["gender", "성별"], ["height", "키"], ["weight", "몸무게"], ["family", "가문"], ["rank", "직위"], ["job", "직업"], ["affiliation", "소속"], ["species", "종족"], ["kin", "가족 관계"]];
+  const LOOK_KINDS = ["hair_color", "hair_style", "eyes", "skin", "face", "outfit", "other"]; // 체격(body)은 기본 화면에서 제외 (상세에는 근거와 함께 보관)
+  const PARSED_LOOK = { hair: "hair_color", eyes: "eyes", skin: "skin" };
+  // 소속·역할 단일 조회 (상세 프로필·인물 목록 부제 공통): 귀속 검증(다른 인물 이름·일반 단어 제외) 포함
+  function infoOrgView(ch, description, g) {
+    const F = window.ZetaFacts;
+    const ok = (kind, text) => !(Core.guardReason && g && Core.guardReason(kind, text, g, { source: "profile" }));
+    // 같은 인물의 성격·특징·외형과 같은 문장은 역할로 쓰지 않음 (다른 항목으로 분류된 정보가 소속 및 역할로 새지 않게)
+    const exclude = [...(ch?.traits || []).map((t) => t.text), ...(ch?.profile?.coreTraits || []).map((t) => t.text), ...(ch?.appearance || []).filter((x) => x.kind !== "group" && x.kind !== "affiliation").map((x) => x.text)];
+    return F.orgView({ description, items: (ch?.appearance || []).filter((x) => x.persistence !== "temporary"), held: ch?.heldFacts || [], ok, exclude });
+  }
+  function infoOf(ch, description = "") {
+    const F = window.ZetaFacts;
+    const parsed = F ? F.parseFacts(description) : {};
+    const g = Core.guardFor && view.analysis ? Core.guardFor(view.analysis) : null; // 가문·소속 귀속 검증 (다른 인물 이름·일반 단어 제외)
+    const app = Core.splitAppearanceList ? Core.splitAppearanceList(ch.appearance || [], g).list : ch.appearance || [], perm = app.filter((x) => x.persistence !== "temporary"); // 화면에서도 항목별 값만 (저장 데이터는 그대로)
+    const same = (a, b) => (F ? F.similar(a, b) : a === b);
+    const facts = [], conflicts = [], sources = [];
+    const fmt = (kind, v) => (F?.formatValue ? F.formatValue(kind, v) : v); // 단위 표기 통일 (표시 전용)
+    for (const [kind, label] of FACT_ROWS) {
+      const chat = kind === "family" ? [] : perm.filter((x) => x.kind === kind && x.source !== "profile").map((x) => fmt(kind, x.text)); // 가문은 제작자 기본 프로필 값만 (대화·AI 값 사용 안 함)
+      const prof = kind === "family" ? [] : perm.filter((x) => x.kind === kind && x.source === "profile").map((x) => fmt(kind, x.text)); // 가문: 저장된 값 대신 제작자 프로필 원문 파싱만
+      const sp = parsed[kind] ? Core.splitFact(kind, parsed[kind]) : null; // 제작자 프로필 값도 값만 (원문 불변)
+      let setting = prof[0] || fmt(kind, sp ? sp.value || "" : parsed[kind] || "");
+      if (setting && g && Core.guardReason(kind, setting, g, { source: "profile" })) setting = ""; // 제작자 프로필 값도 다른 인물 이름·일반 단어면 표시하지 않음
+      const vals = chat.length ? chat : setting ? [setting] : [];
+      if (!vals.length) continue;
+      const cur = kind === "kin" ? vals.slice(0, 2).join(", ") : vals[vals.length - 1];
+      facts.push({ label, value: cur, wide: kind === "kin" || cur.length > 14 });
+      sources.push({ label, value: cur, from: chat.length ? "대화" : "기본 프로필" });
+      if (chat.length && setting && !same(chat[chat.length - 1], setting) && kind !== "kin") conflicts.push({ label, setting, chat: chat[chat.length - 1] });
+    }
+    { // 소속 및 역할: 인물 목록 부제와 같은 단일 경로(ZetaFacts.orgView). 대화/AI 항목 + 제작자 프로필 + 보류된 역할을 합쳐 소속별로 역할을 묶음
+      const ov = infoOrgView(ch, description, g);
+      if (ov.orgs.length || ov.roleOnly.length) {
+        const value = F.orgLine(ov);
+        const cover = (t) => ov.orgs.some((o) => same(o.group, t) || o.roles.some((r) => same(r, t))) || ov.roleOnly.some((r) => same(r.text, t));
+        for (let k = facts.length - 1; k >= 0; k--) if (["소속", "직위", "직업"].includes(facts[k].label) && cover(facts[k].value)) { const [rm] = facts.splice(k, 1); const si = sources.findIndex((x) => x.label === rm.label && x.value === rm.value); if (si >= 0) sources.splice(si, 1); } // 같은 소속·역할을 여러 칸에 반복 표시하지 않음
+        const at = facts.findIndex((f) => f.label === "직업") + 1 || facts.findIndex((f) => f.label === "직위") + 1 || facts.findIndex((f) => f.label === "가문") + 1 || facts.length;
+        facts.splice(at, 0, { label: "소속 및 역할", value, wide: value.length > 14 }); // 다른 항목과 같은 규칙(긴 값만 한 줄 전체)
+        sources.push({ label: "소속 및 역할", value, from: ov.orgs.concat(ov.roleOnly).some((x) => x.source === "chat") ? "대화" : "기본 프로필" });
+      }
+    }
+    const looks = [];
+    for (const k of LOOK_KINDS) for (const x of perm) if (x.kind === k && !looks.includes(x.text)) looks.push(x.text);
+    for (const [pk, kind] of Object.entries(PARSED_LOOK)) if (parsed[pk] && !perm.some((x) => x.kind === kind) && !looks.some((t) => same(t, parsed[pk]))) looks.push(parsed[pk]); // 대화에 없을 때만 기본 프로필 외모 사용
+    for (const k of ["age", "height", "weight", "gender"]) { const r = parsed[k] ? Core.splitFact(k, parsed[k]) : null; for (const ex of r?.extras || []) if (!looks.some((t) => same(t, ex.text))) looks.push(ex.text); }
+    // 제작자 프로필 원문에서 규칙으로 분리한 항목(원문은 그대로, AI 대화 분석과 별도). 외형은 대화에 같은 종류가 없을 때만 외모 줄에 반영
+    const sec = F?.parseSections ? F.parseSections(description, { names: (view.analysis?.characters || []).map((c) => c.name) }) : null;
+    const SEC_KIND = { hair: "hair_color", eyes: "eyes", skin: "skin" };
+    if (sec) for (const x of sec.looks) { const lk = SEC_KIND[x.kind]; if (x.kind === "body") continue; if (lk && perm.some((y) => y.kind === lk)) continue; if (!looks.some((t) => same(t, x.text))) { looks.push(x.text); sources.push({ label: "외모", value: x.text, from: "기본 프로필(자동 분리)" }); } }
+    const setting = sec ? { tagline: sec.tagline, aliases: sec.aliases, likes: sec.likes, dislikes: sec.dislikes, personality: sec.personality, relations: sec.relations.filter((r) => r.target), relationNotes: sec.relations.filter((r) => !r.target).map((r) => r.text), unsorted: sec.unsorted } : null;
+    const temp = [];
+    for (const x of app.filter((y) => y.persistence === "temporary").slice(-2)) if (!temp.includes(x.text)) temp.push(x.text);
+    return { facts, looks: looks.slice(0, 8), temp, conflicts, sources, setting };
+  }
+
+  // 기본 화면(순서 고정): 외형 및 기본 정보 → 성격 및 특징 → 대표 행동(≤2) → 현재 상태 → [상세 정보 및 근거]. 요약·근거·이전 기록은 접힌 상세 안에 (데이터는 그대로)
+  function renderCharacterAnalysis(container, ch, description = "") {
     const dp = Core.displayProfile(ch);
-    const hasAny = dp.summary || dp.traits.length || dp.actions.length || dp.state || ch.conflicts.length || (ch.appearance || []).length;
+    const info = infoOf(ch, description);
+    const sim = window.ZetaFacts?.similar || (() => false);
+    const actions = (dp.state ? dp.actionsPool.filter((a) => !sim(a.text, dp.state)) : dp.actionsPool).slice(0, 2); // 풀에서 현재 상태와 겹치는 것을 빼고 2개 채움
+    const title = (t) => container.append(el("p", "profile-meta sec-title", t));
+    const hasInfo = info.facts.length || info.looks.length || info.temp.length;
+    const st = info.setting, hasSetting = !!st && !!(st.tagline || st.aliases.length || st.likes.length || st.dislikes.length || st.personality.length || st.relations.length || st.relationNotes.length);
+    const hasAny = hasInfo || hasSetting || dp.traits.length || actions.length || dp.state || ch.conflicts.length || dp.summary;
     if (!hasAny) {
       container.append(el("p", "profile-empty", "아직 파악할 만큼 대화가 쌓이지 않았어요."));
       const ev = evidenceNode(ch.evidence, "등장한 메시지");
       if (ev) container.append(ev);
       return;
     }
-    if (dp.summary) container.append(el("p", "profile-desc", dp.summary));
+    if (hasInfo) {
+      title("외형 및 기본 정보");
+      // 짧은 정보는 2열 그리드("라벨: 값"), 긴 값(가족 관계 등)은 한 줄 전체 사용
+      if (info.facts.length) {
+        const grid = el("div", "info-grid");
+        for (const f of info.facts) { const it = el("span", `info-item${f.wide ? " is-wide" : ""}`); it.append(el("span", "info-k", f.label), el("span", "info-v", f.value)); grid.append(it); }
+        container.append(grid);
+      }
+      if (info.looks.length) { const p = el("p", "info-looks"); p.append(el("span", "info-k", "외모"), el("span", "info-v", info.looks.join(", "))); container.append(p); }
+      if (info.temp.length) { const p = el("p", "info-temp"); p.append(el("span", "info-k", "이번 장면"), el("span", "info-v", info.temp.join(", "))); container.append(p); }
+    }
     if (dp.traits.length) {
-      container.append(el("p", "profile-meta", "성격과 특징"));
-      const ul = el("ul", "plain-list");
+      title("성격 및 특징");
+      const ul = el("ul", "plain-list kw-list");
       for (const t of dp.traits) ul.append(el("li", "", t.text));
       container.append(ul);
     }
-    // 지속 특징 우선, 3개 미만이면 최근 일시적 묘사로 보충(표시로 구분). 둘 다 없으면 영역 자체 숨김. 주연·조연 동일 기준
-    const looks = displayLooks(ch);
-    if (looks.length) {
-      container.append(el("p", "profile-meta", "외적 특징"));
-      const ul = el("ul", "plain-list look-list");
-      for (const x of looks) { const li = el("li", x.temporary ? "is-temp" : "", x.temporary ? `${x.text} · 이번 장면` : x.text); ul.append(li); }
-      container.append(ul);
-    }
-    if (dp.actions.length) {
-      container.append(el("p", "profile-meta", "대표 행동"));
-      const ul = el("ul", "plain-list");
-      for (const a of dp.actions) ul.append(el("li", "", a.text));
+    if (actions.length) {
+      title("대표 행동");
+      const ul = el("ul", "plain-list bullet-list");
+      for (const a of actions) ul.append(el("li", "", a.text));
       container.append(ul);
     }
     if (dp.state) {
-      container.append(el("p", "profile-meta", "현재 상태"));
-      const stp = el("p", "", dp.state);
+      title("현재 상태");
+      const stp = el("p", "state-text", dp.state);
       if (ch.currentState?.needsReview) stp.append(reviewTag());
       container.append(stp);
     }
+    if (hasSetting) { // 제작자 기본 프로필에서 분리한 항목: 대화 분석(AI)과 구분해 접어 둠. 원문 전체는 '제작자 기본 프로필'에 그대로
+      const d = el("details", "evidence profile-parsed");
+      d.append(el("summary", "", "제작자 설정에서 분리한 정보"));
+      const row = (k, v) => { const p = el("p", "info-looks"); p.append(el("span", "info-k", k), el("span", "info-v", v)); d.append(p); };
+      if (st.tagline) row("소개 문구", st.tagline);
+      if (st.aliases.length) row("별칭", st.aliases.join(", "));
+      if (st.personality.length) row("성격(설정)", st.personality.join(", "));
+      if (st.likes.length) row("좋아하는 것", st.likes.join(", "));
+      if (st.dislikes.length) row("싫어하는 것", st.dislikes.join(", "));
+      for (const r of st.relations) row(`관계: ${r.target}`, r.text);
+      for (const t of st.relationNotes) row("관계", t);
+      d.append(el("p", "profile-meta", "원문은 '제작자 기본 프로필'에 그대로 있어요."));
+      container.append(d);
+    }
+    if (st?.unsorted.length) { const p = el("p", "profile-meta dev-only", `분류하지 않은 조각: ${st.unsorted.map((x) => x.text).join(" / ")}`); container.append(p); }
 
     // --- 자세히 (접힘) ---
-    const hasDetail = ch.traits.length || ch.observedActions.length || ch.currentState || ch.stateHistory.length || ch.conflicts.length || hasIdentityDetail(ch);
+    const hasDetail = dp.summary || info.sources.length || ch.traits.length || ch.observedActions.length || ch.currentState || ch.stateHistory.length || ch.conflicts.length || hasIdentityDetail(ch);
     if (!hasDetail) return;
-    const det = el("details", "evidence profile-detail");
-    det.append(el("summary", "", "근거·이전 기록 자세히"));
+    const det = el("details", "evidence profile-detail dev-only"); // 일반 화면 숨김, 개발자 정보 표시 시에만 (데이터는 그대로)
+    det.append(el("summary", "", "상세 정보 및 근거"));
     const section = (title) => { det.append(el("p", "profile-meta", title)); };
+    const list = (items) => { const ul = el("ul", "evidence-list"); for (const t of items) ul.append(el("li", "", t)); det.append(ul); };
+    if (dp.summary) { section("인물 요약"); det.append(el("p", "", dp.summary)); } // 기본 화면과 중복돼 접어 둠
+    if (info.sources.length) { section("기본 정보 출처"); list(info.sources.map((x) => `${x.label}: ${x.value} · ${x.from}`)); }
+    if (info.conflicts.length) { section("기본 프로필과 대화 내용이 달라요"); list(info.conflicts.map((x) => `${x.label} — 기본 프로필 ${x.setting} / 대화 ${x.chat} (화면엔 대화 내용 표시)`)); }
     if (ch.traits.length || (ch.profile?.coreTraits || []).some((t) => t.evidence?.length)) {
       section("특징 근거");
       if (ch.profile?.coreTraits?.length) for (const t of ch.profile.coreTraits) { const ev = evidenceNode(t.evidence, `“${snippet(t.text, 24)}”`); if (ev) det.append(ev); }
@@ -1024,7 +1171,7 @@
     const ch = analysisCharFor(rec);
     if (!ch) return false;
     section.querySelectorAll(".profile-empty").forEach((n) => n.remove());
-    renderCharacterAnalysis(section, ch);
+    renderCharacterAnalysis(section, ch, rec.originalProfile?.description || "");
     return true;
   }
 
@@ -1032,25 +1179,27 @@
   function appendExtraCards(panel, recs) {
     const chars = view.analysis?.characters || [];
     const matched = new Set(recs.map((r) => analysisCharFor(r)?.id).filter(Boolean));
-    const extra = chars.filter((c) => !matched.has(c.id) && !recs.some((r) => r.id === c.id || nameKey(r.name) === nameKey(c.name)));
+    const extra = chars.filter((c) => !c.unlinked && !matched.has(c.id) && !recs.some((r) => r.id === c.id || nameKey(r.name) === nameKey(c.name)));
     if (!extra.length) return;
-    panel.append(el("p", "field-label extra-label", "그 밖에 대화에 나온 인물"));
     for (const ch of extra) {
-      const card = el("article", "card char-card");
-      const head = el("div", "char-head");
-      head.append(avatarWithImage(displayNameOf(ch), userImageFor(ch.name, ch.isUser)));
-      const titles = el("div", "char-titles");
-      titles.append(el("h3", "char-name", displayNameOf(ch)));
-      const row = el("div", "chip-row");
-      row.append(el("span", "count-chip role-chip", ch.isUser ? "나(사용자)" : "프로필 없음"));
-      titles.append(row);
-      head.append(titles);
-      card.append(head);
+      // 목록과 같은 구조(한 줄 + 펼침 본문). 수집된 기본 프로필이 없는 인물이라 정렬에서 '없음' 그룹
+      const card = el("article", `char-card${ch.isUser ? " is-user" : ""}`);
+      card.dataset.charId = ch.id; card.dataset.hasProfile = "0";
+      const row = el("button", "char-row"); row.type = "button";
+      row.append(avatarWithImage(displayNameOf(ch), userImageFor(ch.name, ch.isUser)));
+      const titles = el("span", "char-titles"), line = el("span", "char-line");
+      line.append(el("span", "char-name", displayNameOf(ch)));
+      const chips = el("span", "chip-row");
+      chips.append(el("span", "count-chip role-chip", ch.isUser ? "나(사용자)" : "프로필 없음"));
+      line.append(chips); titles.append(line);
+      row.append(titles, el("span", "char-chev"));
+      const body = el("div", "char-body");
       const sec = el("section", "profile-section profile-analysis");
-      sec.append(el("p", "field-label", "AI가 파악한 모습"));
       renderCharacterAnalysis(sec, ch);
-      card.append(sec);
+      body.append(sec);
+      card.append(row, body);
       decorateCard(card, ch);
+      window.ZetaCharacters?.wireAccordion?.(card, ch.id);
       panel.append(card);
     }
   }
@@ -1059,9 +1208,9 @@
   document.addEventListener("DOMContentLoaded", async () => {
     service = buildService();
     window.ZetaAnalysis = {
-      onConversationLoaded, refresh, needsFullScan, catchupAnchors, requestFullScan, updateMainButton, analyzeNow, retryNow,
+      onConversationLoaded, cancelNow, refresh, needsFullScan, catchupAnchors, requestFullScan, updateMainButton, analyzeNow, retryNow,
       hasAnalysis, hasData, renderStats, fillCharacterAnalysis, appendExtraCards,
-      renderRelationsTab, dedupeRecs, displayNameOf, importanceRank: (rec) => { const ch = analysisCharFor(rec); return isKeyChar(ch) ? 1 : 0; }, decorateCard, mountFilter, roleOfName, roleTabsOn, roleOf: (rec) => { const ch = analysisCharFor(rec); return ch ? roleInfo(ch).role : rec.isUser ? "main" : "supporting"; },
+      renderRelationsTab, renderStoryTab, dedupeRecs, displayNameOf, importanceRank: (rec) => { const ch = analysisCharFor(rec); return isKeyChar(ch) ? 1 : 0; }, decorateCard, mountFilter, roleOfName, roleTabsOn, roleOf: (rec) => { const ch = analysisCharFor(rec); return ch ? roleInfo(ch).role : rec.isUser ? "main" : "supporting"; },
       _view: view, _service: service,
     };
     await setupSettings();

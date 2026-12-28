@@ -56,7 +56,7 @@
   }
 
   // 화면이 그리는 전부: roomId, room(저장 데이터), run(진행/마지막 수집), 저장 오류, 이번 대화에서 연결 못한 인물
-  const view = { roomId: null, room: null, run: null, storageError: null, unnamed: 0, realMode: false };
+  const view = { roomId: null, room: null, run: null, storageError: null, unnamed: 0, realMode: false, openId: null }; // openId: 지금 펼쳐진 인물(한 번에 하나)
 
   const $panel = () => document.getElementById("panel-characters");
   const isBusy = () => !!view.run && !view.run.finished;
@@ -681,13 +681,16 @@
   }
 
   function characterCard(rec, run) {
-    const card = el("article", `card char-card${rec.isUser ? " is-user" : ""}`);
+    // 친구 목록식 한 줄(이미지·이름·분류 태그·지위) + 클릭하면 바로 아래 펼쳐지는 본문
+    const card = el("article", `char-card${rec.isUser ? " is-user" : ""}`);
     card.dataset.charId = rec.id;
-
-    const head = el("div", "char-head");
-    head.append(avatarNode(rec));
-    const titles = el("div", "char-titles");
-    titles.append(el("h3", "char-name", rec.name));
+    card.dataset.hasProfile = rec.originalProfile?.description ? "1" : "0"; // 제작자 프로필 유무(정렬에는 사용 안 함)
+    const row = el("button", "char-row");
+    row.type = "button";
+    row.append(avatarNode(rec));
+    const titles = el("span", "char-titles");
+    const line = el("span", "char-line");
+    line.append(el("span", "char-name", rec.name));
     const status = rec.collection?.status;
     const noProfile = rec.profileStatus === "unavailable" && !rec.originalProfile;
     const unknownProfile = rec.profileStatus === "unknown" && !rec.originalProfile;
@@ -702,17 +705,22 @@
     if (noProfile) { chipText = "프로필 없음"; chipKind = "support"; showChip = true; } // 주연/조연 분류와 구분: 제타 기본 프로필이 없다는 뜻
     else if (unknownProfile) { chipText = "프로필 확인 필요"; chipKind = "idle"; showChip = true; }
     if (active) { chipText = "불러오는 중"; chipKind = "busy"; showChip = true; }
-    const chipRow = el("div", "chip-row");
+    // 헤더: 이름 · 분류(주연/조연, decorateCard가 채움) · 지위. 수집 상태 칩은 접힌 '기본 프로필' 제목줄로 이동
+    const chipRow = el("span", "chip-row");
     if (rec.isUser) chipRow.append(el("span", "count-chip role-chip", "나(사용자)"));
-    chipRow.append(el("span", `status-chip is-${chipKind}${showChip ? "" : " dev-only"}`, chipText));
-    if (rec.messageCount > 0) chipRow.append(el("span", "count-chip", `대사 ${rec.messageCount}회`));
-    titles.append(chipRow);
-    head.append(titles);
-    card.append(head);
+    line.append(chipRow);
+    titles.append(line);
+    const statusChip = el("span", `status-chip is-${chipKind}${showChip ? "" : " dev-only"}`, chipText);
+    row.append(titles, el("span", "char-chev"));
+    card.append(row);
+    const body = el("div", "char-body");
+    card.append(body);
 
     // --- 기본 프로필 (제타에 적힌 설정) ---
-    const original = el("section", "profile-section profile-original");
-    original.append(el("p", "field-label", "기본 프로필"));
+    const original = el("details", "profile-section profile-original"); // 제작자가 준 원본: AI 분석과 분리, 기본은 접힘
+    const osum = el("summary", "profile-btn", "제작자 기본 프로필"); // 버튼 모양(대사 횟수 문구 없음)
+    osum.append(statusChip); // 정상일 땐 dev-only(숨김), 문제가 있을 때만 접힌 제목줄에 보임
+    original.append(osum);
     if (rec.originalProfile?.description) {
       original.append(longText(rec.originalProfile.description));
       const when = formatWhen(rec.originalProfile.extractedAt);
@@ -733,7 +741,6 @@
 
     // --- AI가 파악한 모습 (기본 프로필과 분리하되 같은 카드 안에서 이어서 표시) ---
     const analysis = el("section", "profile-section profile-analysis");
-    analysis.append(el("p", "field-label", "AI가 파악한 모습"));
     const filled = window.ZetaAnalysis ? window.ZetaAnalysis.fillCharacterAnalysis(analysis, rec) : false;
     if (!filled) {
       const a = rec.conversationAnalysis || {};
@@ -750,10 +757,33 @@
         analysis.append(el("p", "profile-empty", "대화를 AI로 분석하면 성격과 행동이 여기에 정리돼요."));
       }
     }
-    // 분석이 있으면 AI가 파악한 모습을 먼저(첫인상), 없으면 기본 프로필 먼저
-    if (filled) card.append(analysis, original); else card.append(original, analysis);
+    original.open = !filled; // AI 분석 전엔 펼쳐서 보여주고, 분석되면 접음
+    body.append(analysis, original); // 기본 프로필은 항상 맨 아래
     if (window.ZetaAnalysis?.decorateCard) window.ZetaAnalysis.decorateCard(card, rec);
+    wireAccordion(card, rec.id);
     return card;
+  }
+
+  // ---------- 아코디언: 한 번에 한 인물만 펼침 / 같은 인물 다시 누르면 접힘 / 누른 줄의 화면 위치 유지 ----------
+  const scrollerOf = (node) => { for (let n = node.parentElement; n; n = n.parentElement) { const o = getComputedStyle(n).overflowY; if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight) return n; } return document.scrollingElement || document.documentElement; };
+  function setOpen(card, on) {
+    const row = card.querySelector(".char-row"), body = card.querySelector(".char-body");
+    if (!row || !body) return;
+    body.hidden = !on; row.setAttribute("aria-expanded", String(on)); card.classList.toggle("is-open", on);
+  }
+  function wireAccordion(card, id) {
+    const row = card.querySelector(".char-row");
+    if (!row) return;
+    setOpen(card, view.openId === id);
+    row.addEventListener("click", () => {
+      const scroller = scrollerOf(card), before = row.getBoundingClientRect().top;
+      const opening = view.openId !== id;
+      if (view.openId && view.openId !== id) for (const c of document.querySelectorAll(".char-card.is-open")) if (c !== card) setOpen(c, false);
+      view.openId = opening ? id : null;
+      setOpen(card, opening);
+      const delta = row.getBoundingClientRect().top - before; // 위쪽 항목이 접히면 내용이 당겨져 올라오므로 보정
+      if (delta) scroller.scrollTop += delta;
+    });
   }
 
   // 주인공(나) 카드용: room.userProfile → 일반 카드와 같은 모양의 보기용 객체 (저장 데이터는 그대로, 분석은 analysisUi가 이름으로 연결)
@@ -831,16 +861,14 @@
     if (userRec) panel.append(characterCard(userRec, run));
 
     // 캐릭터 카드
-    // 대사 많은 인물 위로 (같으면 먼저 등장한 순)
     const allRecs = (room?.order || []).map((id) => room.characters[id]).filter(Boolean);
     const recs = window.ZetaAnalysis?.dedupeRecs ? window.ZetaAnalysis.dedupeRecs(allRecs) : allRecs; // 통합된 인물(대공=에드워드)은 카드 1개
-    // 주연 먼저, 조연 중 주인공과 중요한 관계(연인 등)는 그 다음, 나머지 조연
-    const roleRank = (rec) => (window.ZetaAnalysis?.roleTabsOn?.() && window.ZetaAnalysis.roleOf(rec) === "supporting" ? (window.ZetaAnalysis.importanceRank?.(rec) ? 0.5 : 1) : 0);
-    recs.map((rec, i) => ({ rec, i })).sort((x, y) => roleRank(x.rec) - roleRank(y.rec) || (y.rec.messageCount || 0) - (x.rec.messageCount || 0) || x.i - y.i)
-      .forEach(({ rec }) => panel.append(characterCard(rec, run)));
+    recs.forEach((rec) => panel.append(characterCard(rec, run))); // 순서는 아래 sortCards가 정함
 
     // 4단계: 수집 기록 없지만 대화 분석에서 확인된 인물 (사용자 등)
     if (window.ZetaAnalysis) window.ZetaAnalysis.appendExtraCards(panel, userRec ? [...allRecs, userRec] : allRecs);
+
+    sortCards(panel);
 
     // 검색창 + 전체/주연/조연 탭 (카드는 숨김/표시만)
     if (window.ZetaAnalysis?.mountFilter) {
@@ -855,6 +883,15 @@
     const shown = panel.querySelectorAll(".char-card").length;
     if (cnt && shown) cnt.textContent = `등장인물 ${shown}명`;
     updateNotice();
+  }
+
+  // 정렬: 나(주연) → 주연 → 조연. 프로필 유무·AI 분석 여부와 무관, 같은 그룹은 처음 등장한 순서 유지 (사용자 지정 분류 반영)
+  function sortCards(panel) {
+    const cards = [...panel.querySelectorAll(".char-card")];
+    const group = (c) => (c.dataset.role === "main" ? 0 : 1);
+    cards.map((c, i) => ({ c, i, k: [c.classList.contains("is-user") ? 0 : 1, group(c)] }))
+      .sort((x, y) => x.k[0] - y.k[0] || x.k[1] - y.k[1] || x.i - y.i)
+      .forEach(({ c }) => panel.append(c));
   }
 
   function updateNotice() {
@@ -901,7 +938,7 @@
     isReal: () => view.realMode,
     refresh: refreshFromStorage,
     rerender: render, // 4단계: 분석 결과 바뀌면 analysisUi.js가 호출
-    _view: view, // 디버깅/테스트용 (읽기 전용)
+    wireAccordion, _view: view, // 디버깅/테스트용 (읽기 전용)
   };
 
   document.addEventListener("DOMContentLoaded", () => {

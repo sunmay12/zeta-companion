@@ -295,7 +295,9 @@
           if (mv === "newer") {
             // 반대로 움직임. 로딩 중 행 재렌더 순간 측정은 오판 가능 → 연속 2번 '반대'일 때만 부호 보정
             // (보정 최대 1번, 그래도 반대면 실패)
-            if (++newerStreak >= 2) {
+            // 스크롤 범위상으론 맨 위로 갔는데 행 위치만 반대 = 로딩 중 높이 변동 가능성 → 더 오래(4회) 확인 후 보정
+            const needStreak = m1.fromTop < m0.fromTop - 2 ? 4 : 2;
+            if (++newerStreak >= needStreak) {
               newerStreak = 0;
               if (++flips > 1) { scanEnd = "direction"; break; }
               dir = -dir;
