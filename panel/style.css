@@ -2798,3 +2798,21 @@ details.profile-original .desc-wrap>.link-btn {
 .other-jobs.is-mini .oj-sub {
   font-size: 11.5px;
 }
+
+/* ---------- 눈 내리는 배경 (채팅방 밖) ---------- */
+.snow-canvas {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.snow-canvas[hidden] {
+  display: none;
+}
+
+#main-view,
+#settings-view {
+  position: relative;
+}

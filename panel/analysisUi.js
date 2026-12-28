@@ -67,6 +67,7 @@
         if (roomId !== view.roomId) view.error = null;
         view.roomId = roomId;
         window.ZetaRoomJobs?.setCurrent(roomId); // 현재 방 기준으로 "다른 채팅방 작업" 갱신
+        window.ZetaSnow?.setActive(!roomId); // 채팅방 밖일 때만 눈 효과
         view.settings = await window.AiStore.getSettings();
         if (roomId) {
           [view.conv, view.analysis, view.status] = await Promise.all([
