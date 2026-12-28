@@ -66,14 +66,13 @@ Zeta Companion은 [제타(zeta-ai.io)](https://zeta-ai.io/)의 긴 채팅 대화
 
 **대화 불러오기** 버튼을 눌러 채팅방의 대화를 수집합니다.
 
-<img width="700" height="420" alt="대화 불러오기" src="https://github.com/user-attachments/assets/b999a08c-9903-4d2f-802e-b0ba741a9c52" />  <br>
+<img width="700" height="420" alt="대화 수집" src="https://github.com/user-attachments/assets/477842e1-52b0-482c-bf0b-0b5bcb025f0c" />  <br>
 
 - 처음 실행하면 기존 대화를 수집합니다.
 - 이후 다시 실행하면 새로 추가된 대화를 불러옵니다.
 - 수집 중에는 **수집 중단** 버튼으로 작업을 멈출 수 있습니다.
 - 작업 중 다른 채팅방으로 이동하면 기존 작업은 일시 정지될 수 있습니다.
 - 중단하거나 작업이 일시 정지된 경우, 다시 실행하면 저장된 지점부터 이어서 진행합니다.
-<img width="720" height="406" alt="out" src="https://github.com/user-attachments/assets/477842e1-52b0-482c-bf0b-0b5bcb025f0c" />  <br>
 
 ### 2. AI 분석하기
 
