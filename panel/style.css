@@ -8,6 +8,7 @@
   --text: #ececf1;
   --text-dim: #9b9ba8;
   --accent: #6030f0;
+  --accent-text: #8572d0; /* 보라 글자색(배경·테두리 보라와 분리) */
   --accent-soft: rgba(139, 108, 255, 0.16);
   --warm: #ffc3fc;
   --cool: #6cc4ff;
@@ -177,7 +178,7 @@ body:not(.dev-mode) .dev-only {
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* 등장인물 */
@@ -270,7 +271,7 @@ body:not(.dev-mode) .dev-only {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-text);
   box-shadow: 0 0 0 3px var(--bg);
 }
 
@@ -768,7 +769,7 @@ details summary {
 .tag-mini {
   font-size: 10.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   border-radius: 4px;
   padding: 0 5px;
@@ -795,7 +796,7 @@ details summary {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
@@ -919,7 +920,7 @@ details summary {
 }
 
 .settings-help a {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .settings-sep {
@@ -2493,7 +2494,7 @@ details.profile-original {
 
 /* ---------- step33: 섹션 제목 보라색 / 기본 프로필 버튼 / 필터 pill ---------- */
 .profile-analysis>.sec-title {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
 }
 
