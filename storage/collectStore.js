@@ -15,6 +15,15 @@
   const keys = (roomId) => ({ meta: P + roomId, order: `${P}${roomId}:order`, chunk: (n) => `${P}${roomId}:c${n}` });
   const idOf = (m) => m.id || `@${m.index}:${m.speaker}:${String(m.content).slice(0, 40)}`;
   const defArea = () => root.chrome?.storage?.local;
+  // 순서 변경 감지용 가벼운 해시 (FNV-1a)
+  const orderHash = (ids) => {
+    let h = 2166136261;
+    for (const id of ids) {
+      for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+      h = Math.imul(h ^ 10, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  };
 
   async function loadMeta(roomId, area = defArea()) {
     const k = keys(roomId).meta;
@@ -39,6 +48,7 @@
     const saved = new Set(seeded?.ids || []);
     let nChunks = seeded?.nChunks || 0;
     let lastSig = "";
+    let lastOrder = null; // 마지막으로 저장한 순서 해시 (개수·마지막이 같아도 중간 순서 변경 감지)
     const K = keys(roomId);
     return {
       // 메시지(위→아래 순서) + 메타 패치 저장. 변화 없으면 건너뜀(force 제외)
@@ -51,13 +61,14 @@
           if (!saved.has(id)) fresh.push(m);
         }
         const last = messages.length ? idOf(messages[messages.length - 1]) : null;
-        const sig = `${ids.length}:${last}:${JSON.stringify(patch)}`;
+        const oh = orderHash(ids);
+        const sig = `${ids.length}:${last}:${oh}:${JSON.stringify(patch)}`;
         if (!force && !fresh.length && sig === lastSig) return false;
         const sets = {};
         for (let i = 0; i < fresh.length; i += CHUNK)
           sets[K.chunk(nChunks + Math.floor(i / CHUNK))] = fresh.slice(i, i + CHUNK);
         const addChunks = Math.ceil(fresh.length / CHUNK);
-        if (fresh.length || force || ids.length !== saved.size) sets[K.order] = ids;
+        if (fresh.length || force || ids.length !== saved.size || oh !== lastOrder) sets[K.order] = ids;
         sets[K.meta] = {
           v: 1,
           ...base,
@@ -72,6 +83,7 @@
         for (const m of fresh) saved.add(idOf(m));
         nChunks += addChunks;
         lastSig = sig;
+        lastOrder = oh;
         await addIndex(roomId, area);
         return true;
       },
@@ -98,9 +110,17 @@
   async function replaceAll(roomId, messages, base, patch, area = defArea()) {
     const K = keys(roomId);
     const old = await loadMeta(roomId, area);
-    if (old?.nChunks) await area.remove(Array.from({ length: old.nChunks }, (_, i) => K.chunk(i)));
+    // 새 데이터를 set 한 번으로 먼저 덮어씀 → 중간에 끊겨도 기존/새 데이터 중 하나는 온전. 남는 옛 청크만 그 뒤에 정리
     const w = createWriter(roomId, base, area);
     await w.flush(messages, patch, true);
+    const keep = w.nChunks;
+    if (old?.nChunks > keep) {
+      try {
+        await area.remove(Array.from({ length: old.nChunks - keep }, (_, i) => K.chunk(keep + i)));
+      } catch {
+        /* 정리 실패는 무시: 새 데이터는 이미 완결, 남은 청크는 메타(nChunks) 기준으로 읽히지 않음 */
+      }
+    }
     return w;
   }
 
