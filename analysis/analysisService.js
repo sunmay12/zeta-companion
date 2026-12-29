@@ -17,7 +17,16 @@
     const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
     const onChange = deps.onChange || (() => {});
     const A0 = config.analysis;
-    const A = { ...A0, timeoutRetries: A0.timeoutRetries ?? 1, rateLimitRetries: A0.rateLimitRetries ?? 3, maxRetryWaitMs: A0.maxRetryWaitMs ?? 65000, failedAutoRetries: A0.failedAutoRetries ?? 2, maxRetries: A0.maxRetries ?? 2, retryBaseMs: A0.retryBaseMs ?? 1500, maxChunksPerRun: A0.maxChunksPerRun ?? 0 }; // 설정 누락 시 안전한 기본값
+    const A = {
+      ...A0,
+      timeoutRetries: A0.timeoutRetries ?? 1,
+      rateLimitRetries: A0.rateLimitRetries ?? 3,
+      maxRetryWaitMs: A0.maxRetryWaitMs ?? 65000,
+      failedAutoRetries: A0.failedAutoRetries ?? 2,
+      maxRetries: A0.maxRetries ?? 2,
+      retryBaseMs: A0.retryBaseMs ?? 1500,
+      maxChunksPerRun: A0.maxChunksPerRun ?? 0,
+    }; // 설정 누락 시 안전한 기본값
     const ProviderError = adapter.ProviderError;
 
     const running = new Set();
@@ -31,7 +40,10 @@
 
     // 수집 완료 확인된 대화만 분석: 최초 전체 수집 검증 통과(initialCollectionCompleted) + 마지막 수집이 미완료로 표시되지 않음
     // 메시지 개수로 판단 금지 (부분 수집도 개수는 있음)
-    const collectionGate = (conv) => (conv && conv.sync?.initialCollectionCompleted === true && conv.sync?.lastCollectionComplete !== false ? null : "COLLECTION_INCOMPLETE");
+    const collectionGate = (conv) =>
+      conv && conv.sync?.initialCollectionCompleted === true && conv.sync?.lastCollectionComplete !== false
+        ? null
+        : "COLLECTION_INCOMPLETE";
 
     // 분석 실행 가능 여부 (불가 시 이유 반환)
     function gate(settings) {
@@ -43,27 +55,50 @@
 
     // ---------- 상태 ----------
     async function status(roomId) {
-      if (running.has(roomId) && baseCache.has(roomId)) { // 실행 중: 저장소 조회 없이 메모리 값으로 (진행 알림이 잦음)
+      if (running.has(roomId) && baseCache.has(roomId)) {
+        // 실행 중: 저장소 조회 없이 메모리 값으로 (진행 알림이 잦음)
         const pr = progress.get(roomId) || null;
-        return { ...baseCache.get(roomId), pending: pr ? Math.max(0, pr.total - pr.done) : baseCache.get(roomId).pending, state: cancelling.has(roomId) ? "cancelling" : "analyzing", progress: pr };
+        return {
+          ...baseCache.get(roomId),
+          pending: pr ? Math.max(0, pr.total - pr.done) : baseCache.get(roomId).pending,
+          state: cancelling.has(roomId) ? "cancelling" : "analyzing",
+          progress: pr,
+        };
       }
       const [settings, conv, analysis] = await Promise.all([
-        store.getSettings(area), loadConv(roomId), loadAnalysis(roomId),
+        store.getSettings(area),
+        loadConv(roomId),
+        loadAnalysis(roomId),
       ]);
-      const pending = conv ? core.pendingMessages(conv).length + core.retryableFailed(conv, A.failedAutoRetries).length : 0; // 자동 재처리 대상 실패 메시지 포함
+      const pending = conv
+        ? core.pendingMessages(conv).length + core.retryableFailed(conv, A.failedAutoRetries).length
+        : 0; // 자동 재처리 대상 실패 메시지 포함
       const hasAnalysis = !!analysis && (analysis.characters.length > 0 || analysis.story?.summary);
       const st = analysis?.analysisState;
       const counts = core.countStatuses(conv);
       const base = {
-        pending, hasAnalysis: !!hasAnalysis, skipped: st?.skippedMessages || 0, lastAnalyzedAt: st?.lastAnalyzedAt || null, warnings: st?.lastWarnings || 0,
-        counts, sync: conv?.sync || null, unplaced: conv?.unplaced?.length || 0,
+        pending,
+        hasAnalysis: !!hasAnalysis,
+        skipped: st?.skippedMessages || 0,
+        lastAnalyzedAt: st?.lastAnalyzedAt || null,
+        warnings: st?.lastWarnings || 0,
+        counts,
+        sync: conv?.sync || null,
+        unplaced: conv?.unplaced?.length || 0,
         reviewItems: analysis ? core.countReview(analysis) : 0,
         initialAnalysisCompleted: !!st?.initialAnalysisCompleted,
         mode: st?.initialAnalysisCompleted ? "incremental" : "initial", // 최초 전체 분석 / 이후 신규 대화 분석
         cancelled: pending > 0 && st?.cancelled ? st.cancelled : null, // 사용자가 중단한 분석 (이어서 분석 가능)
         checkpoint: pending > 0 && st?.checkpoint ? st.checkpoint : null,
       };
-      if (running.has(roomId)) { baseCache.set(roomId, base); return { ...base, state: cancelling.has(roomId) ? "cancelling" : "analyzing", progress: progress.get(roomId) || null }; }
+      if (running.has(roomId)) {
+        baseCache.set(roomId, base);
+        return {
+          ...base,
+          state: cancelling.has(roomId) ? "cancelling" : "analyzing",
+          progress: progress.get(roomId) || null,
+        };
+      }
       if (!conv) return { ...base, state: "empty" };
       if (collectionGate(conv)) return { ...base, state: "collection-incomplete" }; // 수집 미완료 → 분석 안 함
       const g = gate(settings);
@@ -74,7 +109,11 @@
     }
 
     const emit = async (roomId) => {
-      try { onChange(roomId, await status(roomId)); } catch { /* 화면 갱신 실패 무시 */ }
+      try {
+        onChange(roomId, await status(roomId));
+      } catch {
+        /* 화면 갱신 실패 무시 */
+      }
     };
 
     // ---------- 대화 병합(저장) ----------
@@ -86,7 +125,8 @@
       const prevSync = JSON.stringify(sync);
       if (collection) {
         sync.lastCollectionComplete = !!collection.complete;
-        if (collection.mode !== "catchup") { // 따라잡기(새 메시지만)는 '처음까지 확인' 기록을 바꾸지 않음
+        if (collection.mode !== "catchup") {
+          // 따라잡기(새 메시지만)는 '처음까지 확인' 기록을 바꾸지 않음
           sync.reachedStart = !!collection.reachedStart;
           sync.lastFullScanAt = now();
         }
@@ -97,7 +137,16 @@
       sync.lastCollectedOrder = conversation.messages.length - 1;
       sync.lastCollectedAt = now();
       sync.orderUncertain = conversation.unplaced.length > 0;
-      const changed = !stored || stats.added || stats.edited || stats.rekeyed || collection || stats.unplaced || stored.schema !== 2 || JSON.stringify({ ...sync, lastCollectedAt: null }) !== JSON.stringify({ ...JSON.parse(prevSync), lastCollectedAt: null });
+      const changed =
+        !stored ||
+        stats.added ||
+        stats.edited ||
+        stats.rekeyed ||
+        collection ||
+        stats.unplaced ||
+        stored.schema !== 2 ||
+        JSON.stringify({ ...sync, lastCollectedAt: null }) !==
+          JSON.stringify({ ...JSON.parse(prevSync), lastCollectedAt: null });
       if (changed) await store.commit(roomId, { conversation }, area);
       // 과거 메시지 삽입으로 order 밀림 → 분석 순서 값도 근거 기준 재계산
       if (stats.added) {
@@ -112,7 +161,8 @@
       // 수정된 메시지 근거 항목 → "재검토 필요" 표시 (분석 결과는 삭제 안 함)
       if (stats.editedIds.length) {
         const analysis = await loadAnalysis(roomId);
-        if (analysis && core.flagReview(analysis, stats.editedIds, now())) await store.commit(roomId, { analysis }, area);
+        if (analysis && core.flagReview(analysis, stats.editedIds, now()))
+          await store.commit(roomId, { analysis }, area);
       }
       return { conversation, stats };
     }
@@ -130,13 +180,23 @@
     // ---------- 재시도 ----------
     // 오류 종류별 횟수: TIMEOUT(응답 지연)은 적게, 429는 Retry-After를 우선 / 취소·재시도 불가 오류는 즉시 중단
     const cancelErr = () => new ProviderError("CANCELLED", "분석이 취소됐어요.");
-    function abortableSleep(ms, signal) { // 대기 중에도 취소 가능
+    function abortableSleep(ms, signal) {
+      // 대기 중에도 취소 가능
       if (!signal) return sleep(ms);
       if (signal.aborted) return Promise.reject(cancelErr());
       return new Promise((resolve, reject) => {
         const onAbort = () => reject(cancelErr());
         signal.addEventListener("abort", onAbort, { once: true });
-        sleep(ms).then(() => { signal.removeEventListener("abort", onAbort); resolve(); }, (e) => { signal.removeEventListener("abort", onAbort); reject(e); });
+        sleep(ms).then(
+          () => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          },
+          (e) => {
+            signal.removeEventListener("abort", onAbort);
+            reject(e);
+          }
+        );
       });
     }
     async function withRetry(fn, signal, roomId) {
@@ -152,10 +212,29 @@
           const max = code === "TIMEOUT" ? A.timeoutRetries : code === "RATE_LIMIT" ? A.rateLimitRetries : A.maxRetries;
           const n = (tries[code] = (tries[code] || 0) + 1);
           if (n > max) throw err;
-          const wait = code === "RATE_LIMIT" ? (err.retryAfterMs != null ? err.retryAfterMs : 5000 * 2 ** (n - 1)) : A.retryBaseMs * 2 ** (n - 1);
-          if (wait > A.maxRetryWaitMs) { err.waitTooLong = true; throw err; } // 너무 오래 기다려야 하면 멈추고 체크포인트로
-          const pr = roomId && progress.get(roomId); if (pr) { pr.waitingMs = wait; pr.waitingFor = code; }
-          try { await abortableSleep(wait, signal); } finally { if (pr) { pr.waitingMs = 0; pr.waitingFor = null; } }
+          const wait =
+            code === "RATE_LIMIT"
+              ? err.retryAfterMs != null
+                ? err.retryAfterMs
+                : 5000 * 2 ** (n - 1)
+              : A.retryBaseMs * 2 ** (n - 1);
+          if (wait > A.maxRetryWaitMs) {
+            err.waitTooLong = true;
+            throw err;
+          } // 너무 오래 기다려야 하면 멈추고 체크포인트로
+          const pr = roomId && progress.get(roomId);
+          if (pr) {
+            pr.waitingMs = wait;
+            pr.waitingFor = code;
+          }
+          try {
+            await abortableSleep(wait, signal);
+          } finally {
+            if (pr) {
+              pr.waitingMs = 0;
+              pr.waitingFor = null;
+            }
+          }
         }
       }
     }
@@ -164,13 +243,27 @@
 
     // ---------- 분석 실행 ----------
     async function run(roomId) {
-      if (running.has(roomId)) { rerun.add(roomId); return { skipped: "RUNNING" }; }
+      if (running.has(roomId)) {
+        rerun.add(roomId);
+        return { skipped: "RUNNING" };
+      }
       running.add(roomId);
       const ctrl = new AbortController();
       ctrls.set(roomId, ctrl);
       const signal = ctrl.signal;
-      const out = { calls: 0, chunks: 0, analyzed: 0, skipped: 0, warnings: 0, partial: false, cancelled: false, error: null, changes: null };
-      let analysis = null, conv = null;
+      const out = {
+        calls: 0,
+        chunks: 0,
+        analyzed: 0,
+        skipped: 0,
+        warnings: 0,
+        partial: false,
+        cancelled: false,
+        error: null,
+        changes: null,
+      };
+      let analysis = null,
+        conv = null;
       // 남은 작업 기록(체크포인트): 완료된 청크는 메시지 상태(completed)로 이미 저장돼 있고, 남은 메시지는 pending → 다음 실행이 이어서 처리
       const remainingNow = () => (conv ? core.pendingMessages(conv).length : 0);
       try {
@@ -179,37 +272,94 @@
         if (g) return { skipped: g };
         // 대화·분석·인물 기본 프로필을 동시에 읽음 (순차 대기 제거)
         let profiles;
-        [conv, analysis, profiles] = await Promise.all([loadConv(roomId), loadAnalysis(roomId), getProfiles(roomId).catch(() => [])]);
+        [conv, analysis, profiles] = await Promise.all([
+          loadConv(roomId),
+          loadAnalysis(roomId),
+          getProfiles(roomId).catch(() => []),
+        ]);
         if (!conv) return { skipped: "NO_CONVERSATION" };
         if (collectionGate(conv)) return { skipped: "COLLECTION_INCOMPLETE" }; // Gemini 호출 전 차단 (자동·수동 공통)
         analysis = analysis || core.emptyAnalysis(roomId);
         // 인물 명단 = 수집된 화자(말풍선 이름) + 사용자. 분석은 이 명단의 인물만 갱신 (새 프로필 생성 금지)
-        const userKeys0 = new Set(conv.messages.filter((m) => m.type === "user" && m.speaker).map((m) => core.nameKey(m.speaker)));
-        const knownKeys = new Set(conv.messages.filter((m) => m.type !== "narration" && m.speaker).map((m) => core.nameKey(m.speaker)));
-        const rosterNames = [...new Map(conv.messages.filter((m) => m.type !== "narration" && m.speaker).map((m) => [core.nameKey(m.speaker), m.speaker])).values()];
+        const userKeys0 = new Set(
+          conv.messages.filter((m) => m.type === "user" && m.speaker).map((m) => core.nameKey(m.speaker))
+        );
+        const knownKeys = new Set(
+          conv.messages.filter((m) => m.type !== "narration" && m.speaker).map((m) => core.nameKey(m.speaker))
+        );
+        const rosterNames = [
+          ...new Map(
+            conv.messages
+              .filter((m) => m.type !== "narration" && m.speaker)
+              .map((m) => [core.nameKey(m.speaker), m.speaker])
+          ).values(),
+        ];
         // ---- 실행 전 데이터 정리 (백업은 병렬, 변경은 메모리에서 한 번에, 저장은 1회) ----
         const backed = new Set();
-        const ensureBackups = async (reasons) => { // 필요한 백업만 동시에 (이미 한 것은 건너뜀). 실패한 이유는 반환 → 해당 정리 생략
+        const ensureBackups = async (reasons) => {
+          // 필요한 백업만 동시에 (이미 한 것은 건너뜀). 실패한 이유는 반환 → 해당 정리 생략
           const todo = reasons.filter((r) => !backed.has(r));
-          const res = await Promise.all(todo.map((r) => store.backupAnalysisOnce(roomId, analysis, r, area).then(() => r, () => null)));
+          const res = await Promise.all(
+            todo.map((r) =>
+              store.backupAnalysisOnce(roomId, analysis, r, area).then(
+                () => r,
+                () => null
+              )
+            )
+          );
           res.filter(Boolean).forEach((r) => backed.add(r));
           return new Set(reasons.filter((r) => backed.has(r)));
         };
         let dirty = false;
-        try { core.refreshGenre(analysis, profiles.map((p) => p.description || "")); } catch { /* 장르 판단 실패 시 unknown 유지 */ }
-        const flags = () => [core.rosterOrphans(analysis, { knownKeys, userKeys: userKeys0 }).length ? "roster-reconcile" : null, core.needsRelAdapt(analysis) ? "rel-genre" : null, core.needsFamilyPurge(analysis, profiles) ? "family-purge" : null, core.needsFactSplit(analysis) ? "fact-split" : null, core.needsEventTidy(analysis) ? "event-tidy" : null].filter(Boolean);
+        try {
+          core.refreshGenre(
+            analysis,
+            profiles.map((p) => p.description || "")
+          );
+        } catch {
+          /* 장르 판단 실패 시 unknown 유지 */
+        }
+        const flags = () =>
+          [
+            core.rosterOrphans(analysis, { knownKeys, userKeys: userKeys0 }).length ? "roster-reconcile" : null,
+            core.needsRelAdapt(analysis) ? "rel-genre" : null,
+            core.needsFamilyPurge(analysis, profiles) ? "family-purge" : null,
+            core.needsFactSplit(analysis) ? "fact-split" : null,
+            core.needsEventTidy(analysis) ? "event-tidy" : null,
+          ].filter(Boolean);
         let ok = await ensureBackups(flags());
-        if (ok.has("roster-reconcile")) { const rc = core.reconcileRoster(analysis, { knownKeys, userKeys: userKeys0, now: now() }); if (rc.merged.length) out.rosterMerged = rc.merged; dirty = true; }
+        if (ok.has("roster-reconcile")) {
+          const rc = core.reconcileRoster(analysis, { knownKeys, userKeys: userKeys0, now: now() });
+          if (rc.merged.length) out.rosterMerged = rc.merged;
+          dirty = true;
+        }
         ok = await ensureBackups(flags()); // 인물 정리 뒤 새로 필요해진 것도 (백업 후에만 변경)
-        if (ok.has("rel-genre") && core.needsRelAdapt(analysis)) { out.relationsAdapted = core.adaptRelations(analysis); dirty = true; } // 원표현은 rawType 보존
-        if (ok.has("family-purge") && core.needsFamilyPurge(analysis, profiles)) { out.familyPurged = core.purgeFamily(analysis, profiles); dirty = true; } // 대화·AI 유래 가문 제거 (제작자 프로필 값 유지, 백업 후)
-        if (ok.has("fact-split") && core.needsFactSplit(analysis)) { out.factsSplit = core.splitFactsInPlace(analysis); dirty = true; } // 원문은 rawText/heldFacts에 보관
-        if (ok.has("event-tidy") && core.needsEventTidy(analysis)) { out.eventsTidied = core.tidyEvents(analysis); dirty = true; } // 근거·ID 보존
+        if (ok.has("rel-genre") && core.needsRelAdapt(analysis)) {
+          out.relationsAdapted = core.adaptRelations(analysis);
+          dirty = true;
+        } // 원표현은 rawType 보존
+        if (ok.has("family-purge") && core.needsFamilyPurge(analysis, profiles)) {
+          out.familyPurged = core.purgeFamily(analysis, profiles);
+          dirty = true;
+        } // 대화·AI 유래 가문 제거 (제작자 프로필 값 유지, 백업 후)
+        if (ok.has("fact-split") && core.needsFactSplit(analysis)) {
+          out.factsSplit = core.splitFactsInPlace(analysis);
+          dirty = true;
+        } // 원문은 rawText/heldFacts에 보관
+        if (ok.has("event-tidy") && core.needsEventTidy(analysis)) {
+          out.eventsTidied = core.tidyEvents(analysis);
+          dirty = true;
+        } // 근거·ID 보존
         // 응답 형식 오류로 실패한 메시지 중 자동 재처리 대상(안전 차단·횟수 초과 제외)을 대기로 되돌림
         const revived = core.reviveFailed(conv, A.failedAutoRetries);
         if (revived) out.revived = revived;
-        if (analysis.analysisState.cancelled || analysis.analysisState.checkpoint) { analysis.analysisState.cancelled = null; analysis.analysisState.checkpoint = null; dirty = true; } // 새 실행 시작 → 이전 중단 표시 정리
-        if (dirty || revived) await store.commit(roomId, { ...(revived ? { conversation: conv } : {}), analysis }, area);
+        if (analysis.analysisState.cancelled || analysis.analysisState.checkpoint) {
+          analysis.analysisState.cancelled = null;
+          analysis.analysisState.checkpoint = null;
+          dirty = true;
+        } // 새 실행 시작 → 이전 중단 표시 정리
+        if (dirty || revived)
+          await store.commit(roomId, { ...(revived ? { conversation: conv } : {}), analysis }, area);
         const pending = core.pendingMessages(conv);
         if (!pending.length) {
           // 새 메시지 없으면 API 호출 안 함, 남은 "실패" 표시는 정리
@@ -229,7 +379,8 @@
         const queue = core.chunkMessages(pending, { maxChars: A.maxCharsPerChunk, maxMessages: A.maxMessagesPerChunk });
         const byId = new Map(conv.messages.map((m) => [m.id, m]));
         const orderOf = (id) => byId.get(id)?.order ?? -1;
-        const userKeys = () => new Set(conv.messages.filter((m) => m.type === "user" && m.speaker).map((m) => core.nameKey(m.speaker)));
+        const userKeys = () =>
+          new Set(conv.messages.filter((m) => m.type === "user" && m.speaker).map((m) => core.nameKey(m.speaker)));
 
         const commit = async () => {
           const analyzed = conv.messages.filter((m) => m.analyzed);
@@ -241,43 +392,88 @@
           st.analysisVersion = config.analysisVersion;
           st.skippedMessages = conv.messages.filter((m) => m.skipped).length;
           // 최초 전체 분석 완료 = 전체 수집 확인 + 대기/재검토 없음 (수집 완료와 분석 완료는 별개 기록)
-          if (conv.sync?.initialCollectionCompleted && core.pendingMessages(conv).length === 0) st.initialAnalysisCompleted = true;
+          if (conv.sync?.initialCollectionCompleted && core.pendingMessages(conv).length === 0)
+            st.initialAnalysisCompleted = true;
           await store.commit(roomId, { conversation: conv, analysis }, area);
         };
 
         let gapNeeded = false;
         let roleReviewPending = core.needsRoleReview(analysis); // 분류 기준 버전이 다른 기존 분석 → 이번 실행에서 재평가
         while (queue.length) {
-          if (signal.aborted) { out.cancelled = true; break; } // 중단 요청 후에는 다음 청크·새 요청을 시작하지 않음
-          if (A.maxChunksPerRun > 0 && out.calls >= A.maxChunksPerRun) { out.partial = true; break; } // 0 = 제한 없음
+          if (signal.aborted) {
+            out.cancelled = true;
+            break;
+          } // 중단 요청 후에는 다음 청크·새 요청을 시작하지 않음
+          if (A.maxChunksPerRun > 0 && out.calls >= A.maxChunksPerRun) {
+            out.partial = true;
+            break;
+          } // 0 = 제한 없음
           const s2 = await store.getSettings(area); // 실행 중 비활성화/키 삭제 존중
           const g2 = gate(s2);
-          if (g2) { out.error = { code: g2, message: "분석이 중단됐어요 (설정 변경)." }; break; }
+          if (g2) {
+            out.error = { code: g2, message: "분석이 중단됐어요 (설정 변경)." };
+            break;
+          }
 
           const chunk = queue.shift();
-          progress.set(roomId, { phase: initial ? "initial" : "incremental", done: doneCount, total: totalPending, chunk: out.chunks + out.skipped + 1 });
+          progress.set(roomId, {
+            phase: initial ? "initial" : "incremental",
+            done: doneCount,
+            total: totalPending,
+            chunk: out.chunks + out.skipped + 1,
+          });
           await emit(roomId);
           if (gapNeeded && A.requestGapMs) await abortableSleep(A.requestGapMs, signal);
           gapNeeded = true;
-          if (signal.aborted) { out.cancelled = true; break; }
+          if (signal.aborted) {
+            out.cancelled = true;
+            break;
+          }
 
           const maxAnalyzed = conv.messages.reduce((mx, m) => (m.analyzed ? Math.max(mx, m.order) : mx), -1);
           const chronology = chunk.some((m) => m.order < maxAnalyzed) ? "backfill" : "append";
-          const plain = chunk.map((m) => ({ id: m.id, type: m.type, speaker: m.speaker, content: m.content, order: m.order, edited: !!m.edited && core.statusOf(m) === "needs_review", revisions: m.revisions }));
+          const plain = chunk.map((m) => ({
+            id: m.id,
+            type: m.type,
+            speaker: m.speaker,
+            content: m.content,
+            order: m.order,
+            edited: !!m.edited && core.statusOf(m) === "needs_review",
+            revisions: m.revisions,
+          }));
           const lineCounts = new Map(); // 화자별 대사 수 (주연/조연 판단 참고용, 절대 기준 아님)
-          for (const m of conv.messages) if (m.type !== "narration" && m.speaker) lineCounts.set(core.nameKey(m.speaker), (lineCounts.get(core.nameKey(m.speaker)) || 0) + 1);
+          for (const m of conv.messages)
+            if (m.type !== "narration" && m.speaker)
+              lineCounts.set(core.nameKey(m.speaker), (lineCounts.get(core.nameKey(m.speaker)) || 0) + 1);
           const roleReviewNow = roleReviewPending && chronology !== "backfill";
           const prompt = core.buildPrompt({
-            chunk: plain, analysis, profiles, chronology, lineCounts, roster: rosterNames,
+            chunk: plain,
+            analysis,
+            profiles,
+            chronology,
+            lineCounts,
+            roster: rosterNames,
             roleReview: roleReviewNow, // 구 기준(횟수 중심)으로 분류된 AI 분류를 새 기준(서사적 중요도)으로 재평가 — 첫 요청에만 포함
-            maxContextChars: A.previousContextMaxChars, maxProfileChars: A.maxProfileChars,
+            maxContextChars: A.previousContextMaxChars,
+            maxProfileChars: A.maxProfileChars,
           });
 
           let resp, validated;
           out.calls += 1; // 요청 묶음 수 (재시도 제외)
           try {
-            resp = await withRetry(() => provider.analyze({ prompt, messages: plain, previousAnalysis: analysis, profiles }, { apiKey: s2.apiKey, signal }), signal, roomId);
-            validated = core.validateResponse(resp.data, { allowedIds: new Set(chunk.map((m) => m.id)), texts: new Map(chunk.map((m) => [m.id, m.content || ""])) });
+            resp = await withRetry(
+              () =>
+                provider.analyze(
+                  { prompt, messages: plain, previousAnalysis: analysis, profiles },
+                  { apiKey: s2.apiKey, signal }
+                ),
+              signal,
+              roomId
+            );
+            validated = core.validateResponse(resp.data, {
+              allowedIds: new Set(chunk.map((m) => m.id)),
+              texts: new Map(chunk.map((m) => [m.id, m.content || ""])),
+            });
           } catch (err) {
             if (SOFT.has(err?.code)) {
               if (chunk.length > 1) {
@@ -303,26 +499,67 @@
           if (er && er.complete === false && A.eventReviewPass !== false && !signal.aborted) {
             try {
               out.calls += 1;
-              const p2 = core.buildPrompt({ chunk: plain, analysis, profiles, chronology, lineCounts, roster: rosterNames, maxContextChars: A.previousContextMaxChars, maxProfileChars: A.maxProfileChars, review: { missing: er.missing, extracted: validated.value.events } });
-              const r2 = await withRetry(() => provider.analyze({ prompt: p2, messages: plain, previousAnalysis: analysis, profiles }, { apiKey: s2.apiKey, signal }), signal, roomId);
-              const v2 = core.validateResponse(r2.data, { allowedIds: new Set(chunk.map((m) => m.id)), texts: new Map(chunk.map((m) => [m.id, m.content || ""])) });
+              const p2 = core.buildPrompt({
+                chunk: plain,
+                analysis,
+                profiles,
+                chronology,
+                lineCounts,
+                roster: rosterNames,
+                maxContextChars: A.previousContextMaxChars,
+                maxProfileChars: A.maxProfileChars,
+                review: { missing: er.missing, extracted: validated.value.events },
+              });
+              const r2 = await withRetry(
+                () =>
+                  provider.analyze(
+                    { prompt: p2, messages: plain, previousAnalysis: analysis, profiles },
+                    { apiKey: s2.apiKey, signal }
+                  ),
+                signal,
+                roomId
+              );
+              const v2 = core.validateResponse(r2.data, {
+                allowedIds: new Set(chunk.map((m) => m.id)),
+                texts: new Map(chunk.map((m) => [m.id, m.content || ""])),
+              });
               validated.value.events = [...validated.value.events, ...v2.value.events]; // 중복은 병합 단계에서 같은 사건으로 통합
               out.eventReviewAdded = v2.value.events.length;
-            } catch { /* 검토 실패는 무시 */ }
+            } catch {
+              /* 검토 실패는 무시 */
+            }
           }
           const merged = core.mergeAnalysis(analysis, validated.value, {
-            now: now(), chunk: plain, userKeys: userKeys(), knownKeys, orderOf, backfill: chronology === "backfill", profileTexts: profiles.map((p) => p.description || ""), profiles,
+            now: now(),
+            chunk: plain,
+            userKeys: userKeys(),
+            knownKeys,
+            orderOf,
+            backfill: chronology === "backfill",
+            profileTexts: profiles.map((p) => p.description || ""),
+            profiles,
           });
           analysis = merged.analysis;
-          if (roleReviewNow) { analysis.roleCriteria = core.ROLE_CRITERIA; roleReviewPending = false; out.roleReviewed = true; } // 재평가 요청이 반영됨
+          if (roleReviewNow) {
+            analysis.roleCriteria = core.ROLE_CRITERIA;
+            roleReviewPending = false;
+            out.roleReviewed = true;
+          } // 재평가 요청이 반영됨
           // 인물 통합 시 사용자 지정 주연/조연을 남는 인물로 옮김 (남는 쪽에 이미 지정이 있으면 그쪽 우선)
           for (const m of merged.changes.merged || []) {
             try {
               const roles = await store.loadRoles(roomId, area);
-              if (roles[m.fromId]) { if (!roles[m.intoId]) await store.setRole(roomId, m.intoId, roles[m.fromId], area); await store.setRole(roomId, m.fromId, null, area); }
-            } catch { /* 분류 이전 실패는 분석 진행에 영향 없음 */ }
+              if (roles[m.fromId]) {
+                if (!roles[m.intoId]) await store.setRole(roomId, m.intoId, roles[m.fromId], area);
+                await store.setRole(roomId, m.fromId, null, area);
+              }
+            } catch {
+              /* 분류 이전 실패는 분석 진행에 영향 없음 */
+            }
           }
-          chunk.forEach((m) => { core.setStatus(m, "completed"); });
+          chunk.forEach((m) => {
+            core.setStatus(m, "completed");
+          });
           const editedIds = chunk.filter((m) => m.edited).map((m) => m.id);
           if (editedIds.length) core.clearReview(analysis, editedIds, now()); // 수정 메시지 재분석 완료 → 재검토 표시 해제
           analysis.analysisState.status = "ok";
@@ -345,7 +582,14 @@
         // 사용자 중단 / 개수 제한 / 설정 변경으로 남은 작업이 있으면 체크포인트 기록 (남은 메시지는 pending 그대로 → 이어서 분석)
         if (out.cancelled || out.partial || out.error) {
           const left = remainingNow();
-          analysis.analysisState.checkpoint = left ? { at: now(), reason: out.cancelled ? "USER_CANCEL" : out.error?.code || "LIMIT", remaining: left, total: totalPending } : null;
+          analysis.analysisState.checkpoint = left
+            ? {
+                at: now(),
+                reason: out.cancelled ? "USER_CANCEL" : out.error?.code || "LIMIT",
+                remaining: left,
+                total: totalPending,
+              }
+            : null;
           analysis.analysisState.cancelled = out.cancelled && left ? { at: now(), remaining: left } : null;
           await commit();
         }
@@ -354,14 +598,17 @@
         const code = err?.code || "UNKNOWN";
         if (code === "CANCELLED" || signal.aborted) {
           // 사용자 취소: 오류 아님. 진행 중이던 청크는 완료 처리하지 않음(pending 유지), 완료된 청크 결과는 이미 저장됨
-          out.cancelled = true; out.error = null;
+          out.cancelled = true;
+          out.error = null;
           try {
             const cur = (await store.loadAnalysis(roomId, area)) || core.emptyAnalysis(roomId);
             const left = remainingNow();
             cur.analysisState.cancelled = left ? { at: now(), remaining: left } : null;
             cur.analysisState.checkpoint = left ? { at: now(), reason: "USER_CANCEL", remaining: left } : null;
             await store.commit(roomId, { analysis: cur }, area);
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
           return out;
         }
         out.error = { code, message: err instanceof Error ? err.message : "알 수 없는 오류" };
@@ -374,7 +621,9 @@
           const left = remainingNow();
           cur.analysisState.checkpoint = left ? { at: now(), reason: code, remaining: left } : null;
           await store.commit(roomId, { analysis: cur }, area);
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
         return out;
       } finally {
         running.delete(roomId);
@@ -395,8 +644,14 @@
       const { stats } = await ingest(roomId, { title, messages, collection });
       const settings = await store.getSettings(area);
       const g = gate(settings);
-      if (g) { await emit(roomId); return { ingest: stats, skipped: g }; }
-      if (settings.autoAnalyze === false) { await emit(roomId); return { ingest: stats, skipped: "AUTO_OFF" }; } // 자동 분석 끔 → 저장만, 분석은 메인 버튼 'AI 분석하기'
+      if (g) {
+        await emit(roomId);
+        return { ingest: stats, skipped: g };
+      }
+      if (settings.autoAnalyze === false) {
+        await emit(roomId);
+        return { ingest: stats, skipped: "AUTO_OFF" };
+      } // 자동 분석 끔 → 저장만, 분석은 메인 버튼 'AI 분석하기'
       const result = await run(roomId);
       return { ingest: stats, ...result };
     }
@@ -405,7 +660,12 @@
     async function resetAnalysis(roomId) {
       if (running.has(roomId)) return false;
       const conv = await loadConv(roomId);
-      if (conv) conv.messages.forEach((m) => { core.setStatus(m, "pending"); m.failCount = 0; delete m.skipReason; });
+      if (conv)
+        conv.messages.forEach((m) => {
+          core.setStatus(m, "pending");
+          m.failCount = 0;
+          delete m.skipReason;
+        });
       await store.commit(roomId, { conversation: conv || undefined, analysis: core.emptyAnalysis(roomId) }, area);
       await emit(roomId);
       return true;
@@ -420,7 +680,18 @@
       emit(roomId);
       return true;
     }
-    return { gate, status, ingest, run, cancel, onConversationLoaded, resetAnalysis, retryFailedMessages, isRunning: (id) => running.has(id), isCancelling: (id) => cancelling.has(id) };
+    return {
+      gate,
+      status,
+      ingest,
+      run,
+      cancel,
+      onConversationLoaded,
+      resetAnalysis,
+      retryFailedMessages,
+      isRunning: (id) => running.has(id),
+      isCancelling: (id) => cancelling.has(id),
+    };
   }
 
   const api = { createService };

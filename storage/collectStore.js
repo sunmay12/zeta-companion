@@ -45,22 +45,39 @@
       async flush(messages, patch = {}, force = false) {
         const fresh = [];
         const ids = [];
-        for (const m of messages) { const id = idOf(m); ids.push(id); if (!saved.has(id)) fresh.push(m); }
+        for (const m of messages) {
+          const id = idOf(m);
+          ids.push(id);
+          if (!saved.has(id)) fresh.push(m);
+        }
         const last = messages.length ? idOf(messages[messages.length - 1]) : null;
         const sig = `${ids.length}:${last}:${JSON.stringify(patch)}`;
         if (!force && !fresh.length && sig === lastSig) return false;
         const sets = {};
-        for (let i = 0; i < fresh.length; i += CHUNK) sets[K.chunk(nChunks + Math.floor(i / CHUNK))] = fresh.slice(i, i + CHUNK);
+        for (let i = 0; i < fresh.length; i += CHUNK)
+          sets[K.chunk(nChunks + Math.floor(i / CHUNK))] = fresh.slice(i, i + CHUNK);
         const addChunks = Math.ceil(fresh.length / CHUNK);
         if (fresh.length || force || ids.length !== saved.size) sets[K.order] = ids;
-        sets[K.meta] = { v: 1, ...base, roomId, ...patch, count: ids.length, lastKey: last, nChunks: nChunks + addChunks, updatedAt: Date.now() };
+        sets[K.meta] = {
+          v: 1,
+          ...base,
+          roomId,
+          ...patch,
+          count: ids.length,
+          lastKey: last,
+          nChunks: nChunks + addChunks,
+          updatedAt: Date.now(),
+        };
         await area.set(sets); // 한 번의 set → 메시지·순서·메타가 함께 반영
         for (const m of fresh) saved.add(idOf(m));
-        nChunks += addChunks; lastSig = sig;
+        nChunks += addChunks;
+        lastSig = sig;
         await addIndex(roomId, area);
         return true;
       },
-      get nChunks() { return nChunks; },
+      get nChunks() {
+        return nChunks;
+      },
     };
   }
 
@@ -102,13 +119,33 @@
     const idx = (await area.get(INDEX))[INDEX] || [];
     if (idx.includes(roomId)) {
       const rest = idx.filter((r) => r !== roomId);
-      if (rest.length) await area.set({ [INDEX]: rest }); else await area.remove(INDEX);
+      if (rest.length) await area.set({ [INDEX]: rest });
+      else await area.remove(INDEX);
     }
   }
 
-  const roomIdFromUrl = (url) => { const m = /\/rooms\/([^/?#]+)/.exec(String(url ?? "")); return m ? m[1].toLowerCase() : null; };
+  const roomIdFromUrl = (url) => {
+    const m = /\/rooms\/([^/?#]+)/.exec(String(url ?? ""));
+    return m ? m[1].toLowerCase() : null;
+  };
 
-  const api = { P, INDEX, CHUNK, STATES, RESUMABLE, idOf, keys, loadMeta, listMetas, createWriter, load, replaceAll, patchMeta, clear, roomIdFromUrl };
+  const api = {
+    P,
+    INDEX,
+    CHUNK,
+    STATES,
+    RESUMABLE,
+    idOf,
+    keys,
+    loadMeta,
+    listMetas,
+    createWriter,
+    load,
+    replaceAll,
+    patchMeta,
+    clear,
+    roomIdFromUrl,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ZetaCollectStore = api;
 })(typeof self !== "undefined" ? self : globalThis);

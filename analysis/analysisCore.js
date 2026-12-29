@@ -9,21 +9,64 @@
   "use strict";
 
   const LIM = {
-    name: 40, alias: 40, aliases: 6,
-    description: 400, trait: 120, action: 200, state: 70, conflict: 200,
-    summary: 220, coreTrait: 24, keyAction: 60, roleReason: 100, coreTraits: 5, keyActions: 2, position: 30,
-    title: 30, realName: 40, honorific: 20, honorifics: 6, nameCandidates: 3, appearText: 30, appearPerResponse: 14, appearPermanent: 26, appearTemporary: 6, appearHistory: 6,
-    relStatus: 20, relReason: 120, protagHistory: 8, identityLinks: 5, linkReason: 120,
-    eventTitle: 60, eventDesc: 300, participants: 8,
-    relType: 30, relDesc: 200,
-    storySummary: 1500, storySituation: 600, storyChange: 200, storyChanges: 8, shownChanges: 3, shownEvents: 8,
-    evidencePerItem: 6, evidencePerCharacter: 12,
-    traitsPerCharacter: 20, actionsPerCharacter: 30, stateHistory: 8, conflicts: 8, relHistory: 8,
-    recentEvents: 5, recentChanges: 20,
+    name: 40,
+    alias: 40,
+    aliases: 6,
+    description: 400,
+    trait: 120,
+    action: 200,
+    state: 70,
+    conflict: 200,
+    summary: 220,
+    coreTrait: 24,
+    keyAction: 60,
+    roleReason: 100,
+    coreTraits: 5,
+    keyActions: 2,
+    position: 30,
+    title: 30,
+    realName: 40,
+    honorific: 20,
+    honorifics: 6,
+    nameCandidates: 3,
+    appearText: 30,
+    appearPerResponse: 14,
+    appearPermanent: 26,
+    appearTemporary: 6,
+    appearHistory: 6,
+    relStatus: 20,
+    relReason: 120,
+    protagHistory: 8,
+    identityLinks: 5,
+    linkReason: 120,
+    eventTitle: 60,
+    eventDesc: 300,
+    participants: 8,
+    relType: 30,
+    relDesc: 200,
+    storySummary: 1500,
+    storySituation: 600,
+    storyChange: 200,
+    storyChanges: 8,
+    shownChanges: 3,
+    shownEvents: 8,
+    evidencePerItem: 6,
+    evidencePerCharacter: 12,
+    traitsPerCharacter: 20,
+    actionsPerCharacter: 30,
+    stateHistory: 8,
+    conflicts: 8,
+    relHistory: 8,
+    recentEvents: 5,
+    recentChanges: 20,
   };
 
   // ---------- 작은 도우미 ----------
-  const norm = (s) => String(s ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+  const norm = (s) =>
+    String(s ?? "")
+      .normalize("NFC")
+      .replace(/\s+/g, " ")
+      .trim();
   // 비교용 키: 공백 제거 + 소문자 ("귀족 A" == "귀족A")
   const nameKey = (s) => norm(s).replace(/\s+/g, "").toLowerCase();
   // storage.js characterIdFor와 같은 규칙 (인물 카드 ↔ 분석 결과 id 일치)
@@ -90,7 +133,17 @@
       if (!m.orderConfidence) m.orderConfidence = "confirmed";
     }
     if (!Array.isArray(conv.unplaced)) conv.unplaced = [];
-    if (!conv.sync) conv.sync = { initialCollectionCompleted: false, lastCollectionComplete: null, lastCollectedOrder: -1, lastCollectedAt: null, collectedCount: 0, reachedStart: false, orderUncertain: false, reason: null };
+    if (!conv.sync)
+      conv.sync = {
+        initialCollectionCompleted: false,
+        lastCollectionComplete: null,
+        lastCollectedOrder: -1,
+        lastCollectedAt: null,
+        collectedCount: 0,
+        reachedStart: false,
+        orderUncertain: false,
+        reason: null,
+      };
     conv.schema = 2;
     return conv;
   }
@@ -105,7 +158,10 @@
     const resolved = new Array(loaded.length).fill(null);
     loaded.forEach((lm, i) => {
       const s = lm.id ? bySource.get(lm.id) : null;
-      if (s && !used.has(s.id)) { resolved[i] = s; used.add(s.id); }
+      if (s && !used.has(s.id)) {
+        resolved[i] = s;
+        used.add(s.id);
+      }
     });
 
     // 보조 식별은 ID 불안정할 때만 (같은 "응" 반복 대화 오병합 방지)
@@ -119,12 +175,17 @@
       if (resolved[i]) return;
       const arr = pool.get(fingerprint(lm));
       if (!arr) return;
-      const idx = arr.findIndex((s) => !used.has(s.id) && (isVolatileId(s.sourceId) || (!isTempKey(lm.id) && isVolatileId(lm.id))));
+      const idx = arr.findIndex(
+        (s) => !used.has(s.id) && (isVolatileId(s.sourceId) || (!isTempKey(lm.id) && isVolatileId(lm.id)))
+      );
       if (idx === -1) return;
       const [s] = arr.splice(idx, 1);
       resolved[i] = s;
       used.add(s.id);
-      if (lm.id && s.sourceId !== lm.id) { s.sourceId = lm.id; stats.rekeyed += 1; } // 임시 키 → 실제 ID 전환 (같은 메시지, 분석 상태 유지)
+      if (lm.id && s.sourceId !== lm.id) {
+        s.sourceId = lm.id;
+        stats.rekeyed += 1;
+      } // 임시 키 → 실제 ID 전환 (같은 메시지, 분석 상태 유지)
     });
 
     if (result.length && loaded.length && !resolved.some(Boolean)) return false; // 순서 기준 없음
@@ -136,11 +197,18 @@
         const fp = fingerprint(lm);
         if (fp !== s.fp) {
           // 수정 감지: 이전 내용은 revisions 보존, 분석 완료분은 재검토 대상
-          s.revisions = [...(s.revisions || []), { content: s.content, speaker: s.speaker ?? null, at: now, status: statusOf(s) }].slice(-5);
-          s.content = lm.content; s.speaker = lm.speaker ?? null; s.fp = fp;
-          s.edited = true; s.editedAt = now;
+          s.revisions = [
+            ...(s.revisions || []),
+            { content: s.content, speaker: s.speaker ?? null, at: now, status: statusOf(s) },
+          ].slice(-5);
+          s.content = lm.content;
+          s.speaker = lm.speaker ?? null;
+          s.fp = fp;
+          s.edited = true;
+          s.editedAt = now;
           if (["completed", "failed"].includes(statusOf(s))) setStatus(s, "needs_review");
-          stats.edited += 1; stats.editedIds.push(s.id);
+          stats.edited += 1;
+          stats.editedIds.push(s.id);
         }
         cursor = result.indexOf(s);
         return;
@@ -153,10 +221,14 @@
         type: lm.type,
         content: lm.content,
         order: 0,
-        analysisStatus: "pending", analyzed: false, skipped: false,
-        edited: false, revisions: [],
+        analysisStatus: "pending",
+        analyzed: false,
+        skipped: false,
+        edited: false,
+        revisions: [],
         orderConfidence: "confirmed",
-        addedAt: now, collectedAt: now,
+        addedAt: now,
+        collectedAt: now,
       };
       stats.added += 1;
       if (cursor !== -2) {
@@ -164,8 +236,14 @@
         cursor += 1;
       } else {
         const k = resolved.findIndex((r, j) => j > i && r);
-        if (k === -1) { result.push(msg); cursor = result.length - 1; }
-        else { const pos = result.indexOf(resolved[k]); result.splice(pos, 0, msg); cursor = pos; }
+        if (k === -1) {
+          result.push(msg);
+          cursor = result.length - 1;
+        } else {
+          const pos = result.indexOf(resolved[k]);
+          result.splice(pos, 0, msg);
+          cursor = pos;
+        }
       }
       stats.addedIds.push(msg.id);
     });
@@ -187,7 +265,8 @@
       const have = new Set(conv.unplaced.map((u) => u.id || `${u.type}|${u.speaker}|${u.content}`));
       for (const lm of loaded) {
         const k = lm.id || `${lm.type}|${lm.speaker}|${lm.content}`;
-        if (!have.has(k)) conv.unplaced.push({ id: lm.id || null, type: lm.type, speaker: lm.speaker ?? null, content: lm.content });
+        if (!have.has(k))
+          conv.unplaced.push({ id: lm.id || null, type: lm.type, speaker: lm.speaker ?? null, content: lm.content });
       }
       conv.unplaced = conv.unplaced.slice(-3000);
       stats.unplaced = loaded.length;
@@ -197,43 +276,81 @@
     }
     stats.unplaced = Math.max(stats.unplaced, conv.unplaced.length);
 
-    conv.messages.forEach((m, i) => { m.order = i; });
+    conv.messages.forEach((m, i) => {
+      m.order = i;
+    });
     conv.updatedAt = now;
-    return { conversation: conv, stats: { ...stats, total: conv.messages.length, pending: pendingMessages(conv).length } };
+    return {
+      conversation: conv,
+      stats: { ...stats, total: conv.messages.length, pending: pendingMessages(conv).length },
+    };
   }
 
   // 분석 대상: 대기 + 재검토 (실패는 사용자가 "다시 시도"할 때만)
-  const pendingMessages = (conv) => (conv?.messages || []).filter((m) => ["pending", "needs_review"].includes(statusOf(m)));
+  const pendingMessages = (conv) =>
+    (conv?.messages || []).filter((m) => ["pending", "needs_review"].includes(statusOf(m)));
 
   // 상태별 개수
   function countStatuses(conv) {
     const c = { total: 0, pending: 0, analyzing: 0, completed: 0, needs_review: 0, failed: 0, edited: 0 };
-    for (const m of conv?.messages || []) { c.total += 1; c[statusOf(m)] += 1; if (m.edited) c.edited += 1; }
+    for (const m of conv?.messages || []) {
+      c.total += 1;
+      c[statusOf(m)] += 1;
+      if (m.edited) c.edited += 1;
+    }
     return c;
   }
 
   // 실패 → 대기 복귀
   function retryFailed(conv) {
     let n = 0;
-    for (const m of conv.messages) if (statusOf(m) === "failed") { setStatus(m, "pending"); m.failCount = 0; delete m.skipReason; n += 1; }
+    for (const m of conv.messages)
+      if (statusOf(m) === "failed") {
+        setStatus(m, "pending");
+        m.failCount = 0;
+        delete m.skipReason;
+        n += 1;
+      }
     return n;
   }
 
   // 자동 재처리 대상 실패 메시지: 응답 형식 오류(일시적일 수 있음)만, 안전 차단(BLOCKED)·횟수 초과는 사용자가 '다시 시도'할 때만
-  const isAutoRetryable = (m, max) => statusOf(m) === "failed" && m.skipReason !== "BLOCKED" && (m.failCount || 0) < max;
+  const isAutoRetryable = (m, max) =>
+    statusOf(m) === "failed" && m.skipReason !== "BLOCKED" && (m.failCount || 0) < max;
   const retryableFailed = (conv, max) => (conv?.messages || []).filter((m) => isAutoRetryable(m, max));
   function reviveFailed(conv, max) {
     let n = 0;
-    for (const m of conv?.messages || []) if (isAutoRetryable(m, max)) { setStatus(m, "pending"); n += 1; }
+    for (const m of conv?.messages || [])
+      if (isAutoRetryable(m, max)) {
+        setStatus(m, "pending");
+        n += 1;
+      }
     return n;
   }
 
-
   const api = {
-    LIM, isAutoRetryable, retryableFailed, reviveFailed,
-    norm, clip, clone, uniq, // 분석 파일(analysisPrompt/analysisResult) 공유 도우미
-    nameKey, characterIdFor, fingerprint, isVolatileId, isTempKey,
-    emptyConversation, mergeConversation, migrateConversation, pendingMessages, countStatuses, retryFailed, statusOf, setStatus, STATUSES,
+    LIM,
+    isAutoRetryable,
+    retryableFailed,
+    reviveFailed,
+    norm,
+    clip,
+    clone,
+    uniq, // 분석 파일(analysisPrompt/analysisResult) 공유 도우미
+    nameKey,
+    characterIdFor,
+    fingerprint,
+    isVolatileId,
+    isTempKey,
+    emptyConversation,
+    mergeConversation,
+    migrateConversation,
+    pendingMessages,
+    countStatuses,
+    retryFailed,
+    statusOf,
+    setStatus,
+    STATUSES,
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

@@ -1,15 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Zeta Companion",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "description": "제타 플레이를 위한 AI 스토리 어시스턴트",
   "minimum_chrome_version": "114",
-  "permissions": [
-    "sidePanel",
-    "scripting",
-    "storage",
-    "idle"
-  ],
+  "permissions": ["sidePanel", "scripting", "storage", "idle"],
   "host_permissions": [
     "https://zeta-ai.io/*",
     "https://frame.pingpong.ai/v2/*",
@@ -17,9 +12,7 @@
   ],
   "content_scripts": [
     {
-      "matches": [
-        "https://zeta-ai.io/*"
-      ],
+      "matches": ["https://zeta-ai.io/*"],
       "js": [
         "storage/collectStore.js",
         "content/contentDom.js",
@@ -32,9 +25,7 @@
       "run_at": "document_idle"
     },
     {
-      "matches": [
-        "https://frame.pingpong.ai/v2/*"
-      ],
+      "matches": ["https://frame.pingpong.ai/v2/*"],
       "js": [
         "storage/collectStore.js",
         "content/contentDom.js",

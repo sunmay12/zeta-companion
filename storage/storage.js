@@ -35,7 +35,11 @@
 
   // ---------- 이름/id/이미지 ----------
   function normalizeName(name) {
-    return String(name ?? "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+    return String(name ?? "")
+      .normalize("NFC")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
   }
 
   function characterIdFor(name) {
@@ -70,7 +74,11 @@
 
   function isDefaultImage(src) {
     let p = String(src ?? "");
-    try { p = new URL(p).pathname; } catch { p = p.split(/[?#]/)[0]; }
+    try {
+      p = new URL(p).pathname;
+    } catch {
+      p = p.split(/[?#]/)[0];
+    }
     return DEFAULT_IMAGE_RE.test(p);
   }
 
@@ -78,7 +86,8 @@
     if (!m.avatarSrc) return { profileStatus: "unavailable", reason: "NO_IMAGE" };
     if (isDefaultImage(m.avatarSrc)) return { profileStatus: "unavailable", reason: "DEFAULT_IMAGE" };
     if (!m.avatar) return { profileStatus: "unknown", reason: "NO_ALT" };
-    if (normalizeName(m.avatar) !== normalizeName(name)) return { profileStatus: "unknown", reason: "AVATAR_NAME_MISMATCH" };
+    if (normalizeName(m.avatar) !== normalizeName(name))
+      return { profileStatus: "unknown", reason: "AVATAR_NAME_MISMATCH" };
     return { profileStatus: "available", reason: null };
   }
 
@@ -93,12 +102,19 @@
       if (m?.type !== "character") continue;
       const name = (m.speaker ?? "").trim();
       const id = characterIdFor(name);
-      if (!id) { unnamed += 1; continue; }
+      if (!id) {
+        unnamed += 1;
+        continue;
+      }
       const cls = classifyProfile(m, name);
       const cur = byId.get(id);
       if (!cur) {
         byId.set(id, {
-          id, name, avatarAlt: m.avatar ?? null, reason: cls.reason, profileStatus: cls.profileStatus,
+          id,
+          name,
+          avatarAlt: m.avatar ?? null,
+          reason: cls.reason,
+          profileStatus: cls.profileStatus,
           profileImage: cls.profileStatus === "available" ? m.avatarSrc : null,
           imageKey: cls.profileStatus === "available" ? imageKeyOf(m.avatarSrc) : null,
           messageCount: 1,
@@ -108,7 +124,9 @@
         // 동명 말풍선 중 프로필 연결 가능한 쪽 우선
         if (STATUS_RANK[cls.profileStatus] > STATUS_RANK[cur.profileStatus]) {
           Object.assign(cur, {
-            avatarAlt: m.avatar ?? null, reason: cls.reason, profileStatus: cls.profileStatus,
+            avatarAlt: m.avatar ?? null,
+            reason: cls.reason,
+            profileStatus: cls.profileStatus,
             profileImage: cls.profileStatus === "available" ? m.avatarSrc : null,
             imageKey: cls.profileStatus === "available" ? imageKeyOf(m.avatarSrc) : null,
           });
@@ -118,7 +136,6 @@
     const all = [...byId.values()];
     return { all, linked: all.filter((c) => c.profileStatus === "available"), unnamed };
   }
-
 
   // ---------- 주인공(사용자 역할) 프로필 이미지 ----------
   // 사용자 말풍선(type:"user") avatarSrc는 메시지 DOM에 이미 있음 (클릭·팝업 불필요)
@@ -131,7 +148,12 @@
       const src = m.avatarSrc;
       if (!src || isDefaultImage(src)) continue;
       let url = null;
-      try { const u = new URL(src); if (u.protocol === "https:") url = u.href; } catch { url = null; }
+      try {
+        const u = new URL(src);
+        if (u.protocol === "https:") url = u.href;
+      } catch {
+        url = null;
+      }
       if (!url) continue;
       const name = String(m.speaker ?? m.avatar ?? "").trim();
       if (!name) continue;
@@ -145,7 +167,14 @@
     if (!derived) return existing || null;
     if (existing && existing.image === derived.image && existing.name === derived.name) return existing;
     // 이미지·이름만 갱신, 수집한 기본 설정(originalProfile)·수집 상태(collection)는 보존
-    return { ...(existing || {}), name: derived.name, nameKey: normalizeName(derived.name), image: derived.image, imageKey: derived.imageKey, updatedAt: now };
+    return {
+      ...(existing || {}),
+      name: derived.name,
+      nameKey: normalizeName(derived.name),
+      image: derived.image,
+      imageKey: derived.imageKey,
+      updatedAt: now,
+    };
   }
 
   // ---------- 주인공 기본 프로필(제타 '추천 대화 프로필') ----------
@@ -162,8 +191,18 @@
       image: existing?.image ?? image ?? null,
       imageKey: existing?.imageKey ?? imgKey ?? null,
       updatedAt: existing?.updatedAt ?? now,
-      originalProfile: { description, source: "zeta", extractedAt: now, ...(title ? { title } : {}), ...(image ? { image } : {}) },
-      collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts: (prev.attempts || 0) + 1, triedRows: [] }),
+      originalProfile: {
+        description,
+        source: "zeta",
+        extractedAt: now,
+        ...(title ? { title } : {}),
+        ...(image ? { image } : {}),
+      },
+      collection: makeCollection(STATES.SUCCESS, {
+        lastAttemptAt: now,
+        attempts: (prev.attempts || 0) + 1,
+        triedRows: [],
+      }),
     };
   }
 
@@ -172,14 +211,33 @@
   function applyUserFailure(existing, name, error, now, opts = {}) {
     const prev = existing?.collection || {};
     const state = opts.state || stateForErrorCode(error?.code);
-    const tried = [...(prev.triedRows || []), ...(opts.triedRows || [])].filter((k, i, a) => k && a.indexOf(k) === i).slice(-TRIED_ROWS_MAX);
+    const tried = [...(prev.triedRows || []), ...(opts.triedRows || [])]
+      .filter((k, i, a) => k && a.indexOf(k) === i)
+      .slice(-TRIED_ROWS_MAX);
     const err = { code: error?.code || "UNKNOWN", message: error?.message || "수집 실패" };
     const attempts = (prev.attempts || 0) + (opts.attempts || 1);
     const base = existing || { name, nameKey: normalizeName(name), image: null, imageKey: null, updatedAt: now };
     if (base.originalProfile) {
-      return { ...base, collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts, triedRows: tried, error: err, refreshError: err }) };
+      return {
+        ...base,
+        collection: makeCollection(STATES.SUCCESS, {
+          lastAttemptAt: now,
+          attempts,
+          triedRows: tried,
+          error: err,
+          refreshError: err,
+        }),
+      };
     }
-    return { ...base, collection: makeCollection(state, { lastAttemptAt: now, error: opts.state === STATES.NOT_AVAILABLE ? null : err, attempts, triedRows: tried }) };
+    return {
+      ...base,
+      collection: makeCollection(state, {
+        lastAttemptAt: now,
+        error: opts.state === STATES.NOT_AVAILABLE ? null : err,
+        attempts,
+        triedRows: tried,
+      }),
+    };
   }
 
   // ---------- 대화 프로필 메뉴에서 읽은 '실제 선택된 프로필' ----------
@@ -198,10 +256,22 @@
       name: nm,
       nameKey: normalizeName(nm),
       image: img,
-      imageKey: keepImg ? existing.imageKey ?? imageKeyOf(keepImg) : image ? imageKeyOf(image) : null,
+      imageKey: keepImg ? (existing.imageKey ?? imageKeyOf(keepImg)) : image ? imageKeyOf(image) : null,
       updatedAt: now,
-      originalProfile: { description: desc, title: nm, source: "zeta-chat-profile", extractedAt: now, ...(type ? { profileType: type } : {}), ...(typeLabel ? { profileTypeLabel: typeLabel } : {}), ...(image ? { image } : {}) },
-      collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts: (prev.attempts || 0) + 1, triedRows: [] }),
+      originalProfile: {
+        description: desc,
+        title: nm,
+        source: "zeta-chat-profile",
+        extractedAt: now,
+        ...(type ? { profileType: type } : {}),
+        ...(typeLabel ? { profileTypeLabel: typeLabel } : {}),
+        ...(image ? { image } : {}),
+      },
+      collection: makeCollection(STATES.SUCCESS, {
+        lastAttemptAt: now,
+        attempts: (prev.attempts || 0) + 1,
+        triedRows: [],
+      }),
     };
   }
 
@@ -217,21 +287,35 @@
   // ---------- 프로필 수집 상태 (6가지) ----------
   // 원칙: NOT_AVAILABLE은 제타에서 확인된 경우만. 못 찾음/접근 실패/추출 실패는 모두 재시도 가능 상태
   const STATES = {
-    PENDING: "PENDING", SUCCESS: "SUCCESS", NOT_AVAILABLE: "NOT_AVAILABLE",
-    NOT_FOUND: "NOT_FOUND", ACCESS_FAILED: "ACCESS_FAILED", EXTRACTION_FAILED: "EXTRACTION_FAILED",
+    PENDING: "PENDING",
+    SUCCESS: "SUCCESS",
+    NOT_AVAILABLE: "NOT_AVAILABLE",
+    NOT_FOUND: "NOT_FOUND",
+    ACCESS_FAILED: "ACCESS_FAILED",
+    EXTRACTION_FAILED: "EXTRACTION_FAILED",
   };
   const RETRYABLE = new Set([STATES.PENDING, STATES.NOT_FOUND, STATES.ACCESS_FAILED, STATES.EXTRACTION_FAILED]);
   const LEGACY_STATUS = {
-    SUCCESS: "ok", PENDING: "pending", NOT_AVAILABLE: "not_available",
-    NOT_FOUND: "failed", ACCESS_FAILED: "failed", EXTRACTION_FAILED: "failed",
+    SUCCESS: "ok",
+    PENDING: "pending",
+    NOT_AVAILABLE: "not_available",
+    NOT_FOUND: "failed",
+    ACCESS_FAILED: "failed",
+    EXTRACTION_FAILED: "failed",
   };
   const TRIED_ROWS_MAX = 12;
   // 오류 코드 → 상태. 모르는 코드는 NOT_AVAILABLE 아닌 "접근 실패"(재시도 가능)
   function stateForErrorCode(code) {
     switch (code) {
-      case "AVATAR_NOT_FOUND": case "AVATAR_NOT_IN_ROW": case "ROW_NOT_RENDERED": case "NO_CANDIDATE_ROW":
+      case "AVATAR_NOT_FOUND":
+      case "AVATAR_NOT_IN_ROW":
+      case "ROW_NOT_RENDERED":
+      case "NO_CANDIDATE_ROW":
         return STATES.NOT_FOUND;
-      case "NAME_MISMATCH": case "EXPAND_FAILED": case "EMPTY_DESCRIPTION": case "PROFILE_FAILED":
+      case "NAME_MISMATCH":
+      case "EXPAND_FAILED":
+      case "EMPTY_DESCRIPTION":
+      case "PROFILE_FAILED":
         return STATES.EXTRACTION_FAILED;
       default:
         return STATES.ACCESS_FAILED;
@@ -239,7 +323,15 @@
   }
   function makeCollection(state, extra = {}) {
     // 원문 있는데 갱신만 실패(refreshError) → 옛 status를 "failed"로 표시해 상단 요약에 "일부 실패" 노출
-    return { state, status: extra.refreshError ? "failed" : LEGACY_STATUS[state], lastAttemptAt: null, error: null, attempts: 0, triedRows: [], ...extra };
+    return {
+      state,
+      status: extra.refreshError ? "failed" : LEGACY_STATUS[state],
+      lastAttemptAt: null,
+      error: null,
+      attempts: 0,
+      triedRows: [],
+      ...extra,
+    };
   }
 
   // ---------- 레코드 만들기/병합 ----------
@@ -253,8 +345,8 @@
       id: c.id,
       name: c.name,
       profileStatus: status,
-      profileImage: status === "available" ? c.profileImage ?? null : null,
-      imageKey: status === "available" ? c.imageKey ?? null : null,
+      profileImage: status === "available" ? (c.profileImage ?? null) : null,
+      imageKey: status === "available" ? (c.imageKey ?? null) : null,
       originalProfile: null,
       conversationAnalysis: emptyAnalysis(),
       messageCount: c.messageCount ?? 0,
@@ -267,17 +359,26 @@
   function touchCharacter(existing, c, now) {
     if (!existing) return newRecord(c, now);
     // 원문 받은 인물은 "프로필 없음"으로 되돌리지 않음
-    const profileStatus = existing.originalProfile ? "available" : c.profileStatus || existing.profileStatus || "available";
+    const profileStatus = existing.originalProfile
+      ? "available"
+      : c.profileStatus || existing.profileStatus || "available";
     let collection = existing.collection || makeCollection(STATES.PENDING);
-    if (profileStatus === "unavailable") collection = { ...collection, state: STATES.NOT_AVAILABLE, status: "not_available", error: null };
-    else if (collection.state === STATES.NOT_AVAILABLE) collection = { ...collection, state: STATES.PENDING, status: "pending" }; // 이전엔 없다고 봤으나 이제 아님
+    if (profileStatus === "unavailable")
+      collection = { ...collection, state: STATES.NOT_AVAILABLE, status: "not_available", error: null };
+    else if (collection.state === STATES.NOT_AVAILABLE)
+      collection = { ...collection, state: STATES.PENDING, status: "pending" }; // 이전엔 없다고 봤으나 이제 아님
     const useNew = c.profileStatus === "available";
     return {
       ...existing,
       name: c.name,
       profileStatus,
-      profileImage: profileStatus === "unavailable" ? null : useNew ? c.profileImage ?? existing.profileImage : existing.profileImage,
-      imageKey: profileStatus === "unavailable" ? null : useNew ? c.imageKey ?? existing.imageKey : existing.imageKey,
+      profileImage:
+        profileStatus === "unavailable"
+          ? null
+          : useNew
+            ? (c.profileImage ?? existing.profileImage)
+            : existing.profileImage,
+      imageKey: profileStatus === "unavailable" ? null : useNew ? (c.imageKey ?? existing.imageKey) : existing.imageKey,
       messageCount: c.messageCount ?? existing.messageCount ?? 0,
       collection,
       lastSeenAt: now,
@@ -293,7 +394,11 @@
       profileImage: profileImage ?? record.profileImage,
       imageKey: imageKey ?? record.imageKey,
       originalProfile: { description, source: "zeta", extractedAt: now, ...(title ? { title } : {}) },
-      collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts: (prev.attempts || 0) + 1, triedRows: [] }),
+      collection: makeCollection(STATES.SUCCESS, {
+        lastAttemptAt: now,
+        attempts: (prev.attempts || 0) + 1,
+        triedRows: [],
+      }),
     };
   }
 
@@ -302,15 +407,31 @@
   function applyFailure(record, error, now, opts = {}) {
     const prev = record.collection || {};
     const state = opts.state || stateForErrorCode(error?.code);
-    const tried = [...(prev.triedRows || []), ...(opts.triedRows || [])].filter((k, i, a) => k && a.indexOf(k) === i).slice(-TRIED_ROWS_MAX);
+    const tried = [...(prev.triedRows || []), ...(opts.triedRows || [])]
+      .filter((k, i, a) => k && a.indexOf(k) === i)
+      .slice(-TRIED_ROWS_MAX);
     const err = { code: error?.code || "UNKNOWN", message: error?.message || "수집 실패" };
     // 원문 이미 있으면 성공 상태 유지, 갱신 실패만 기록
     if (record.originalProfile) {
-      return { ...record, collection: makeCollection(STATES.SUCCESS, { lastAttemptAt: now, attempts: (prev.attempts || 0) + (opts.attempts || 1), triedRows: tried, error: err, refreshError: err }) };
+      return {
+        ...record,
+        collection: makeCollection(STATES.SUCCESS, {
+          lastAttemptAt: now,
+          attempts: (prev.attempts || 0) + (opts.attempts || 1),
+          triedRows: tried,
+          error: err,
+          refreshError: err,
+        }),
+      };
     }
     return {
       ...record,
-      collection: makeCollection(state, { lastAttemptAt: now, error: err, attempts: (prev.attempts || 0) + (opts.attempts || 1), triedRows: tried }),
+      collection: makeCollection(state, {
+        lastAttemptAt: now,
+        error: err,
+        attempts: (prev.attempts || 0) + (opts.attempts || 1),
+        triedRows: tried,
+      }),
     };
   }
 
@@ -320,7 +441,12 @@
     if (record && record.profileStatus === "unavailable") return false;
     if (!record || !record.originalProfile) return !record || record.collection?.state !== STATES.NOT_AVAILABLE; // NOT_AVAILABLE은 자동 재시도 안 함
     if (record.collection?.refreshError) return true; // 갱신 실패 기록 있으면 다음에 재시도
-    if (record.collection?.state && RETRYABLE.has(record.collection.state) && record.collection.state !== STATES.PENDING) return true;
+    if (
+      record.collection?.state &&
+      RETRYABLE.has(record.collection.state) &&
+      record.collection.state !== STATES.PENDING
+    )
+      return true;
     if (candidate?.imageKey && record.imageKey && candidate.imageKey !== record.imageKey) return true;
     return false;
   }
@@ -330,17 +456,38 @@
   function migrateCollection(r) {
     const c = r.collection;
     if (!c) return makeCollection(r.originalProfile ? STATES.SUCCESS : STATES.PENDING);
-    const extra = { lastAttemptAt: c.lastAttemptAt ?? null, error: c.error ?? null, attempts: c.attempts || 0, triedRows: Array.isArray(c.triedRows) ? c.triedRows : [], ...(c.refreshError ? { refreshError: c.refreshError } : {}) };
+    const extra = {
+      lastAttemptAt: c.lastAttemptAt ?? null,
+      error: c.error ?? null,
+      attempts: c.attempts || 0,
+      triedRows: Array.isArray(c.triedRows) ? c.triedRows : [],
+      ...(c.refreshError ? { refreshError: c.refreshError } : {}),
+    };
     if (c.state && STATES[c.state]) return makeCollection(c.state, extra);
     let state;
     switch (c.status) {
-      case "ok": state = STATES.SUCCESS; break;
-      case "not_available": state = STATES.NOT_AVAILABLE; break;
-      case "failed": state = r.originalProfile ? STATES.SUCCESS : c.error?.code ? stateForErrorCode(c.error.code) : STATES.PENDING; break;
-      default: state = r.originalProfile ? STATES.SUCCESS : STATES.PENDING;
+      case "ok":
+        state = STATES.SUCCESS;
+        break;
+      case "not_available":
+        state = STATES.NOT_AVAILABLE;
+        break;
+      case "failed":
+        state = r.originalProfile ? STATES.SUCCESS : c.error?.code ? stateForErrorCode(c.error.code) : STATES.PENDING;
+        break;
+      default:
+        state = r.originalProfile ? STATES.SUCCESS : STATES.PENDING;
     }
     // 원인 불명 옛 실패(코드 없음/인식 불가) → PENDING, NOT_AVAILABLE 금지
-    if (c.status === "failed" && !r.originalProfile && c.error?.code && stateForErrorCode(c.error.code) === STATES.ACCESS_FAILED && c.error.code !== "OPEN_TIMEOUT" && !/^(TRANSPORT|NO_REPLY|CLICK)/.test(c.error.code)) state = STATES.PENDING;
+    if (
+      c.status === "failed" &&
+      !r.originalProfile &&
+      c.error?.code &&
+      stateForErrorCode(c.error.code) === STATES.ACCESS_FAILED &&
+      c.error.code !== "OPEN_TIMEOUT" &&
+      !/^(TRANSPORT|NO_REPLY|CLICK)/.test(c.error.code)
+    )
+      state = STATES.PENDING;
     return makeCollection(state, extra);
   }
   function migrateRecord(r) {
@@ -375,10 +522,14 @@
       const data = got?.[key];
       if (!data || typeof data !== "object") return emptyRoom(roomId);
       const room = { ...emptyRoom(roomId), ...data, roomId, schemaVersion: SCHEMA_VERSION };
-      room.characters = Object.fromEntries(Object.entries(room.characters || {}).map(([k, v]) => [k, migrateRecord(v)]));
+      room.characters = Object.fromEntries(
+        Object.entries(room.characters || {}).map(([k, v]) => [k, migrateRecord(v)])
+      );
       return room;
     } catch (err) {
-      throw err instanceof StorageError ? err : new StorageError(`저장된 정보를 읽지 못했어요: ${err?.message || err}`, err);
+      throw err instanceof StorageError
+        ? err
+        : new StorageError(`저장된 정보를 읽지 못했어요: ${err?.message || err}`, err);
     }
   }
 
@@ -386,18 +537,20 @@
   const queues = new Map();
   function updateRoom(roomId, mutate, area) {
     const prev = queues.get(roomId) || Promise.resolve();
-    const run = prev.catch(() => {}).then(async () => {
-      const room = await loadRoom(roomId, area);
-      const next = mutate(structuredCloneSafe(room)) || room;
-      next.updatedAt = new Date().toISOString();
-      try {
-        const a = area || defaultArea();
-        await a.set({ [roomKey(roomId)]: next });
-      } catch (err) {
-        throw new StorageError(`저장에 실패했어요: ${err?.message || err}`, err);
-      }
-      return next;
-    });
+    const run = prev
+      .catch(() => {})
+      .then(async () => {
+        const room = await loadRoom(roomId, area);
+        const next = mutate(structuredCloneSafe(room)) || room;
+        next.updatedAt = new Date().toISOString();
+        try {
+          const a = area || defaultArea();
+          await a.set({ [roomKey(roomId)]: next });
+        } catch (err) {
+          throw new StorageError(`저장에 실패했어요: ${err?.message || err}`, err);
+        }
+        return next;
+      });
     queues.set(roomId, run);
     return run;
   }
@@ -407,10 +560,37 @@
   }
 
   const api = {
-    SCHEMA_VERSION, KEY_PREFIX, StorageError, STATES, RETRYABLE, TRIED_ROWS_MAX, stateForErrorCode, makeCollection,
-    normalizeName, characterIdFor, imageKeyOf, roomIdFromUrl,
-    isDefaultImage, deriveCandidates, deriveUserProfile, mergeUserProfile, applyUserProfile, applyUserFailure, applyChatProfile, needsUserCollection, emptyAnalysis, newRecord, touchCharacter, applyProfile, applyFailure, needsCollection, migrateRecord,
-    emptyRoom, roomKey, loadRoom, updateRoom,
+    SCHEMA_VERSION,
+    KEY_PREFIX,
+    StorageError,
+    STATES,
+    RETRYABLE,
+    TRIED_ROWS_MAX,
+    stateForErrorCode,
+    makeCollection,
+    normalizeName,
+    characterIdFor,
+    imageKeyOf,
+    roomIdFromUrl,
+    isDefaultImage,
+    deriveCandidates,
+    deriveUserProfile,
+    mergeUserProfile,
+    applyUserProfile,
+    applyUserFailure,
+    applyChatProfile,
+    needsUserCollection,
+    emptyAnalysis,
+    newRecord,
+    touchCharacter,
+    applyProfile,
+    applyFailure,
+    needsCollection,
+    migrateRecord,
+    emptyRoom,
+    roomKey,
+    loadRoom,
+    updateRoom,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -26,7 +26,13 @@
     analysisBak: (id) => `zc:analysis-bak:${id}`, // 인물 병합·보정 직전 원본 (한 번만 보관)
   };
 
-  const DEFAULT_SETTINGS = Object.freeze({ apiKey: "", enabled: false, autoAnalyze: true, consentVersion: null, consentAt: null }); // autoAnalyze 기본 켜짐 = 기존 동작 유지
+  const DEFAULT_SETTINGS = Object.freeze({
+    apiKey: "",
+    enabled: false,
+    autoAnalyze: true,
+    consentVersion: null,
+    consentAt: null,
+  }); // autoAnalyze 기본 켜짐 = 기존 동작 유지
 
   function defaultArea() {
     if (typeof chrome !== "undefined" && chrome.storage?.local) return chrome.storage.local;
@@ -41,7 +47,8 @@
     return run;
   };
 
-  const wrap = (err, what) => (err instanceof AiStorageError ? err : new AiStorageError(`${what}: ${err?.message || err}`, err));
+  const wrap = (err, what) =>
+    err instanceof AiStorageError ? err : new AiStorageError(`${what}: ${err?.message || err}`, err);
 
   async function read(key, area) {
     try {
@@ -61,7 +68,9 @@
   }
 
   const store = {
-    AiStorageError, KEYS, DEFAULT_SETTINGS,
+    AiStorageError,
+    KEYS,
+    DEFAULT_SETTINGS,
 
     async getSettings(area) {
       const s = await read(KEYS.settings, area);

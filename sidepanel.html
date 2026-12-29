@@ -13,11 +13,26 @@
     <div id="main-view" class="view">
       <header class="app-header">
         <div class="brand">
-        <img class="brand-mark" src="../icons/icon128.png" alt="로고" aria-hidden="true" />
+          <img class="brand-mark" src="../icons/icon128.png" alt="로고" aria-hidden="true" />
           <h1 class="brand-name">이야기 속 모든 것을 한눈에</h1>
         </div>
         <button class="icon-btn" id="open-settings" type="button" aria-label="설정 열기" title="설정">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>
+          <svg
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="3.2" />
+            <path
+              d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"
+            />
+          </svg>
         </button>
       </header>
 
@@ -54,26 +69,75 @@
       <div class="manage-wrap">
         <!-- 대화 및 분석 관리: 메인 버튼보다 덜 강조한 작은 텍스트 + 팝오버 메뉴 -->
         <div class="manage" id="manage" hidden>
-          <button class="manage-toggle" id="manage-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="manage-menu">대화 및 분석 관리</button>
+          <button
+            class="manage-toggle"
+            id="manage-toggle"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="manage-menu"
+          >
+            대화 및 분석 관리
+          </button>
           <div class="manage-menu" id="manage-menu" role="menu" hidden></div>
         </div>
       </div>
 
       <div id="results" class="results" hidden>
         <nav class="tabs" role="tablist" aria-label="분석 결과">
-          <button class="tab is-active" role="tab" id="tab-characters"
-                  aria-controls="panel-characters" aria-selected="true" data-tab="characters">등장인물</button>
-          <button class="tab" role="tab" id="tab-story"
-                  aria-controls="panel-story" aria-selected="false" tabindex="-1" data-tab="story">스토리</button>
-          <button class="tab" role="tab" id="tab-relations"
-                  aria-controls="panel-relations" aria-selected="false" tabindex="-1" data-tab="relations">관계도</button>
+          <button
+            class="tab is-active"
+            role="tab"
+            id="tab-characters"
+            aria-controls="panel-characters"
+            aria-selected="true"
+            data-tab="characters"
+          >
+            등장인물
+          </button>
+          <button
+            class="tab"
+            role="tab"
+            id="tab-story"
+            aria-controls="panel-story"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="story"
+          >
+            스토리
+          </button>
+          <button
+            class="tab"
+            role="tab"
+            id="tab-relations"
+            aria-controls="panel-relations"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="relations"
+          >
+            관계도
+          </button>
           <!-- 대화 기록: 일반 화면에서는 숨김 (개발자 정보 표시 시 노출). 수집·저장 기능은 그대로 -->
-          <button class="tab dev-only" role="tab" id="tab-chat"
-                  aria-controls="panel-chat" aria-selected="false" tabindex="-1" data-tab="chat">대화 기록</button>
+          <button
+            class="tab dev-only"
+            role="tab"
+            id="tab-chat"
+            aria-controls="panel-chat"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="chat"
+          >
+            대화 기록
+          </button>
         </nav>
 
         <main class="content">
-          <section class="panel is-active" role="tabpanel" id="panel-characters" aria-labelledby="tab-characters"></section>
+          <section
+            class="panel is-active"
+            role="tabpanel"
+            id="panel-characters"
+            aria-labelledby="tab-characters"
+          ></section>
           <section class="panel" role="tabpanel" id="panel-story" aria-labelledby="tab-story" hidden></section>
           <section class="panel" role="tabpanel" id="panel-relations" aria-labelledby="tab-relations" hidden></section>
           <section class="panel" role="tabpanel" id="panel-chat" aria-labelledby="tab-chat" hidden></section>
@@ -85,7 +149,19 @@
     <div id="settings-view" class="view settings-view" hidden>
       <header class="settings-header">
         <button class="back-btn" id="settings-back" type="button" aria-label="메인 화면으로 돌아가기">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          <svg
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
           <span>뒤로</span>
         </button>
         <h2 class="settings-heading">설정</h2>
@@ -105,10 +181,14 @@
             <input type="checkbox" id="ai-enabled" class="switch" role="switch" />
           </label>
           <label class="switch-row" for="ai-auto">
-            <span class="switch-text"><b>자동 분석</b><small id="ai-auto-desc">켜면 대화를 불러온 뒤 바로 분석해요.</small></span>
+            <span class="switch-text"
+              ><b>자동 분석</b><small id="ai-auto-desc">켜면 대화를 불러온 뒤 바로 분석해요.</small></span
+            >
             <input type="checkbox" id="ai-auto" class="switch" role="switch" />
           </label>
-          <p class="settings-note" id="auto-hint" hidden>자동 분석이 꺼져 있어요. 대화를 불러온 뒤 메인 버튼의 'AI 분석하기'로 직접 분석해요.</p>
+          <p class="settings-note" id="auto-hint" hidden>
+            자동 분석이 꺼져 있어요. 대화를 불러온 뒤 메인 버튼의 'AI 분석하기'로 직접 분석해요.
+          </p>
         </section>
 
         <!-- ② Gemini API Key -->
@@ -120,13 +200,23 @@
           <p class="settings-help">AI 분석에 사용할 API Key를 관리해요.</p>
           <p id="ai-key-state" class="ai-key-state"></p>
           <div class="ai-key-row">
-            <input id="ai-key" class="ai-input" type="password" autocomplete="off" spellcheck="false" placeholder="API Key 붙여넣기" aria-label="Gemini API Key" />
+            <input
+              id="ai-key"
+              class="ai-input"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="API Key 붙여넣기"
+              aria-label="Gemini API Key"
+            />
             <button id="ai-key-toggle" class="btn btn-ghost btn-small" type="button" aria-pressed="false">표시</button>
           </div>
           <div class="ai-key-row">
             <button id="ai-key-save" class="btn btn-small" type="button">등록</button>
             <button id="ai-key-delete" class="btn btn-ghost btn-small" type="button">삭제</button>
-            <a class="link-btn" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio 바로가기 ↗</a>
+            <a class="link-btn" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer"
+              >Google AI Studio 바로가기 ↗</a
+            >
           </div>
         </section>
 
@@ -144,7 +234,10 @@
               <li>AI 분석 기능을 끄면 외부 AI API 호출이 중단됩니다.</li>
             </ol>
           </details>
-          <label class="ai-check"><input type="checkbox" id="ai-consent" /> 데이터 사용 안내를 확인했고, 대화 내용을 Gemini API로 보내는 데 동의해요.</label>
+          <label class="ai-check"
+            ><input type="checkbox" id="ai-consent" /> 데이터 사용 안내를 확인했고, 대화 내용을 Gemini API로 보내는 데
+            동의해요.</label
+          >
         </section>
 
         <p id="ai-settings-msg" class="ai-msg" role="status" aria-live="polite"></p>

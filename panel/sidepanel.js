@@ -78,8 +78,13 @@ function makeTextMeasure() {
   try {
     const ctx = document.createElement("canvas").getContext("2d");
     const family = getComputedStyle(document.body).fontFamily || "sans-serif";
-    return (text, size, bold) => { ctx.font = `${bold ? 700 : 400} ${size}px ${family}`; return ctx.measureText(text).width; };
-  } catch { return undefined; }
+    return (text, size, bold) => {
+      ctx.font = `${bold ? 700 : 400} ${size}px ${family}`;
+      return ctx.measureText(text).width;
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 // 관계도 보기 상태 (탭을 다시 그려도 유지)
@@ -101,15 +106,29 @@ function renderRelations(container, relations) {
   // 노드별 프로필 이미지 주소(https만). 그리기 전용, 배치엔 미사용
   const imageOf = new Map();
   for (const n of nodesIn) {
-    try { const u = new URL(n.image); if (u.protocol === "https:") imageOf.set(n.id, u.href); } catch { /* 이미지 없음 */ }
+    try {
+      const u = new URL(n.image);
+      if (u.protocol === "https:") imageOf.set(n.id, u.href);
+    } catch {
+      /* 이미지 없음 */
+    }
   }
 
   const wrap = el("div", "card graph-wrap");
   // 상단: 전체 보기 + 확대/축소
   const bar = el("div", "graph-bar");
   const tools = el("div", "graph-tools");
-  const toolBtn = (label, text, cls = "") => { const b = el("button", `tool-btn ${cls}`.trim(), text); b.type = "button"; b.setAttribute("aria-label", label); b.title = label; tools.append(b); return b; };
-  const zoomOutBtn = toolBtn("축소", "−"), zoomInBtn = toolBtn("확대", "+"), fitBtn = toolBtn("전체 보기: 선택을 풀고 모든 인물이 보이게", "전체 보기", "tool-fit");
+  const toolBtn = (label, text, cls = "") => {
+    const b = el("button", `tool-btn ${cls}`.trim(), text);
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    tools.append(b);
+    return b;
+  };
+  const zoomOutBtn = toolBtn("축소", "−"),
+    zoomInBtn = toolBtn("확대", "+"),
+    fitBtn = toolBtn("전체 보기: 선택을 풀고 모든 인물이 보이게", "전체 보기", "tool-fit");
   bar.append(tools);
 
   const viewport = el("div", "graph-view");
@@ -126,23 +145,39 @@ function renderRelations(container, relations) {
     legend.append(item);
   }
   wrap.append(legend);
-  wrap.append(el("p", "graph-hint", "화살표는 관계의 방향이에요. 인물을 누르면 연결된 관계만 강조돼요. 끌어서 이동하고 +/−로 확대·축소해요. 마우스 휠은 페이지 스크롤이에요."));
+  wrap.append(
+    el(
+      "p",
+      "graph-hint",
+      "화살표는 관계의 방향이에요. 인물을 누르면 연결된 관계만 강조돼요. 끌어서 이동하고 +/−로 확대·축소해요. 마우스 휠은 페이지 스크롤이에요."
+    )
+  );
   container.append(wrap);
 
   // ----- 화면 상태 -----
-  let svg = null, nodeEls = new Map(), edgeEls = [];
+  let svg = null,
+    nodeEls = new Map(),
+    edgeEls = [];
   const EDGE_PX = 3; // 모든 관계선 굵기(px)
   const ARROW_PX = 11; // 모든 화살촉 크기(px) 동일
   const v = { cx: 0, cy: 0, w: 340, fitW: 340, auto: true };
-  let anim = null, vpH = 320;
-  const vpSize = () => { const r = viewport.getBoundingClientRect(); return { W: r.width || 340, H: r.height || vpH }; };
+  let anim = null,
+    vpH = 320;
+  const vpSize = () => {
+    const r = viewport.getBoundingClientRect();
+    return { W: r.width || 340, H: r.height || vpH };
+  };
   const applyView = () => {
     if (!svg) return;
-    const { W, H } = vpSize(), h = (v.w * H) / W;
+    const { W, H } = vpSize(),
+      h = (v.w * H) / W;
     svg.setAttribute("viewBox", `${v.cx - v.w / 2} ${v.cy - h / 2} ${v.w} ${h}`);
-    svg.style.setProperty("--ew", (EDGE_PX * v.w / W).toFixed(3)); // 선 굵기 화면 기준 고정(줌·그래프 크기 무관)
-    const ap = (ARROW_PX * v.w / W).toFixed(3); // 화살촉도 화면 기준 고정 크기 (줌·그래프 크기 무관)
-    for (const m of svg.querySelectorAll("marker.edge-arrow")) { m.setAttribute("markerWidth", ap); m.setAttribute("markerHeight", ap); }
+    svg.style.setProperty("--ew", ((EDGE_PX * v.w) / W).toFixed(3)); // 선 굵기 화면 기준 고정(줌·그래프 크기 무관)
+    const ap = ((ARROW_PX * v.w) / W).toFixed(3); // 화살촉도 화면 기준 고정 크기 (줌·그래프 크기 무관)
+    for (const m of svg.querySelectorAll("marker.edge-arrow")) {
+      m.setAttribute("markerWidth", ap);
+      m.setAttribute("markerHeight", ap);
+    }
   };
   const fitTarget = () => {
     const { W, H } = vpSize();
@@ -150,52 +185,109 @@ function renderRelations(container, relations) {
     return { cx: lay.width / 2, cy: lay.height / 2, w };
   };
   const clampW = (w) => Math.max(v.fitW / 5, Math.min(v.fitW * 1.6, w));
-  const reduceMotion = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
+  const reduceMotion = () => {
+    try {
+      return matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch {
+      return false;
+    }
+  };
   function animateTo(t, auto) {
     if (anim) cancelAnimationFrame(anim);
-    const from = { cx: v.cx, cy: v.cy, w: v.w }, t0 = performance.now(), dur = 380;
+    const from = { cx: v.cx, cy: v.cy, w: v.w },
+      t0 = performance.now(),
+      dur = 380;
     v.auto = !!auto;
-    if (reduceMotion() || !viewport.getBoundingClientRect().width) { Object.assign(v, t); applyView(); return; }
+    if (reduceMotion() || !viewport.getBoundingClientRect().width) {
+      Object.assign(v, t);
+      applyView();
+      return;
+    }
     const step = (now) => {
-      const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; // ease-in-out
-      v.cx = from.cx + (t.cx - from.cx) * e; v.cy = from.cy + (t.cy - from.cy) * e; v.w = from.w + (t.w - from.w) * e;
+      const k = Math.min(1, (now - t0) / dur),
+        e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; // ease-in-out
+      v.cx = from.cx + (t.cx - from.cx) * e;
+      v.cy = from.cy + (t.cy - from.cy) * e;
+      v.w = from.w + (t.w - from.w) * e;
       applyView();
       anim = k < 1 ? requestAnimationFrame(step) : null;
     };
     anim = requestAnimationFrame(step);
   }
   // 기본 배율: 전체 그래프 맞춤 기준 하나만 사용 (인물 선택해도 영역·기본 규격 동일)
-  const baseW = () => { const { W, H } = vpSize(); return Math.max(lay.width, (lay.height * W) / H, W / 1.25); };
+  const baseW = () => {
+    const { W, H } = vpSize();
+    return Math.max(lay.width, (lay.height * W) / H, W / 1.25);
+  };
   const initialTarget = () => {
-    const t = fitTarget(), bw = baseW(); v.fitW = Math.max(t.w, bw);
+    const t = fitTarget(),
+      bw = baseW();
+    v.fitW = Math.max(t.w, bw);
     return { cx: lay.width / 2, cy: lay.height / 2, w: bw };
   };
   // 인물 선택 배율: 모든 인물에 같은 기준. 연결 인물이 들어오는 배율을 구하되 [기본의 0.85배 ~ 1.2배] 범위로 제한 (글자 1.25배 초과 확대 없음)
-  const SEL_MIN = 0.85, SEL_MAX = 1.2, SEL_PAD = 44;
+  const SEL_MIN = 0.85,
+    SEL_MAX = 1.2,
+    SEL_PAD = 44;
   const selectTarget = (id) => {
-    const n = lay.nodes.find((q) => q.id === id); if (!n) return null;
-    const { W, H } = vpSize(), sBase = W / baseW(), nb = new Set();
-    for (const e of edgeEls) { if (e.from === id) nb.add(e.to); if (e.to === id) nb.add(e.from); }
-    let hx = n.r + SEL_PAD, hy = n.r + SEL_PAD; // 선택 인물을 중앙에 둘 때 필요한 반 폭/반 높이
-    let x0 = n.x - n.r, x1 = n.x + n.r, y0 = n.y - n.r, y1 = n.y + n.r;
-    for (const m of lay.nodes) if (nb.has(m.id)) {
-      hx = Math.max(hx, Math.abs(m.x - n.x) + m.r + SEL_PAD); hy = Math.max(hy, Math.abs(m.y - n.y) + m.r + SEL_PAD);
-      x0 = Math.min(x0, m.x - m.r); x1 = Math.max(x1, m.x + m.r); y0 = Math.min(y0, m.y - m.r); y1 = Math.max(y1, m.y + m.r);
+    const n = lay.nodes.find((q) => q.id === id);
+    if (!n) return null;
+    const { W, H } = vpSize(),
+      sBase = W / baseW(),
+      nb = new Set();
+    for (const e of edgeEls) {
+      if (e.from === id) nb.add(e.to);
+      if (e.to === id) nb.add(e.from);
     }
+    let hx = n.r + SEL_PAD,
+      hy = n.r + SEL_PAD; // 선택 인물을 중앙에 둘 때 필요한 반 폭/반 높이
+    let x0 = n.x - n.r,
+      x1 = n.x + n.r,
+      y0 = n.y - n.r,
+      y1 = n.y + n.r;
+    for (const m of lay.nodes)
+      if (nb.has(m.id)) {
+        hx = Math.max(hx, Math.abs(m.x - n.x) + m.r + SEL_PAD);
+        hy = Math.max(hy, Math.abs(m.y - n.y) + m.r + SEL_PAD);
+        x0 = Math.min(x0, m.x - m.r);
+        x1 = Math.max(x1, m.x + m.r);
+        y0 = Math.min(y0, m.y - m.r);
+        y1 = Math.max(y1, m.y + m.r);
+      }
     const need = Math.min(W / (2 * hx), H / (2 * hy)); // 연결 인물이 다 들어오는 배율
-    const sc = Math.min(1.25, Math.max(sBase * SEL_MIN, Math.min(sBase * SEL_MAX, need))), w = W / sc;
+    const sc = Math.min(1.25, Math.max(sBase * SEL_MIN, Math.min(sBase * SEL_MAX, need))),
+      w = W / sc;
     if (need >= sc - 1e-9) return { cx: n.x, cy: n.y, w }; // 다 들어옴 → 선택 인물 중앙
     // 너무 멀리 퍼진 경우: 연결 인물 쪽으로 중심을 옮기되 선택 인물은 화면 안에 유지
-    const hw = w / 2 - n.r - 16, hh = (w * H) / W / 2 - n.r - 16;
-    return { cx: Math.max(n.x - hw, Math.min(n.x + hw, (x0 + x1) / 2)), cy: Math.max(n.y - hh, Math.min(n.y + hh, (y0 + y1) / 2)), w };
+    const hw = w / 2 - n.r - 16,
+      hh = (w * H) / W / 2 - n.r - 16;
+    return {
+      cx: Math.max(n.x - hw, Math.min(n.x + hw, (x0 + x1) / 2)),
+      cy: Math.max(n.y - hh, Math.min(n.y + hh, (y0 + y1) / 2)),
+      w,
+    };
   };
-  const doFit = (animate) => { const t = initialTarget(); animate ? animateTo(t, true) : (Object.assign(v, t, { auto: true }), applyView()); };
-  const zoomBy = (factor, px, py) => { // 화면 좌표(px,py) 고정 확대/축소
-    if (anim) { cancelAnimationFrame(anim); anim = null; }
-    const { W, H } = vpSize(), r = viewport.getBoundingClientRect();
-    const fx = px == null ? 0.5 : (px - r.left) / W, fy = py == null ? 0.5 : (py - r.top) / H;
-    const nw = clampW(v.w * factor), oh = (v.w * H) / W, nh = (nw * H) / W;
-    v.cx += (fx - 0.5) * (v.w - nw); v.cy += (fy - 0.5) * (oh - nh); v.w = nw; v.auto = false;
+  const doFit = (animate) => {
+    const t = initialTarget();
+    animate ? animateTo(t, true) : (Object.assign(v, t, { auto: true }), applyView());
+  };
+  const zoomBy = (factor, px, py) => {
+    // 화면 좌표(px,py) 고정 확대/축소
+    if (anim) {
+      cancelAnimationFrame(anim);
+      anim = null;
+    }
+    const { W, H } = vpSize(),
+      r = viewport.getBoundingClientRect();
+    const fx = px == null ? 0.5 : (px - r.left) / W,
+      fy = py == null ? 0.5 : (py - r.top) / H;
+    const nw = clampW(v.w * factor),
+      oh = (v.w * H) / W,
+      nh = (nw * H) / W;
+    v.cx += (fx - 0.5) * (v.w - nw);
+    v.cy += (fy - 0.5) * (oh - nh);
+    v.w = nw;
+    v.auto = false;
     applyView();
   };
 
@@ -204,7 +296,11 @@ function renderRelations(container, relations) {
     const sel = relState.selected;
     svg.classList.toggle("has-selection", !!sel);
     const near = new Set();
-    if (sel) for (const e of edgeEls) { if (e.from === sel) near.add(e.to); if (e.to === sel) near.add(e.from); }
+    if (sel)
+      for (const e of edgeEls) {
+        if (e.from === sel) near.add(e.to);
+        if (e.to === sel) near.add(e.from);
+      }
     for (const [id, g] of nodeEls) {
       g.classList.toggle("is-selected", id === sel);
       g.classList.toggle("is-near", !!sel && near.has(id));
@@ -213,19 +309,29 @@ function renderRelations(container, relations) {
     }
     for (const e of edgeEls) {
       const hl = !!sel && (e.from === sel || e.to === sel);
-      e.g.classList.toggle("is-hl", hl); e.g.classList.toggle("is-dim", !!sel && !hl);
-      e.lg.classList.toggle("is-show", hl); e.lg.classList.toggle("is-dim", !!sel && !hl);
+      e.g.classList.toggle("is-hl", hl);
+      e.g.classList.toggle("is-dim", !!sel && !hl);
+      e.lg.classList.toggle("is-show", hl);
+      e.lg.classList.toggle("is-dim", !!sel && !hl);
     }
   }
-  const tonePill = (tone) => { const s = el("span", `tone-dot is-${tone}`); s.style.background = TONE_COLOR[tone] || TONE_COLOR.neutral; return s; };
+  const tonePill = (tone) => {
+    const s = el("span", `tone-dot is-${tone}`);
+    s.style.background = TONE_COLOR[tone] || TONE_COLOR.neutral;
+    return s;
+  };
   function renderInfo() {
     info.replaceChildren();
     const sel = relState.selected;
-    if (!sel) { info.append(el("p", "graph-info-empty", "인물을 누르면 그 인물의 관계가 여기에 나와요.")); return; }
+    if (!sel) {
+      info.append(el("p", "graph-info-empty", "인물을 누르면 그 인물의 관계가 여기에 나와요."));
+      return;
+    }
     const head = el("div", "graph-info-head");
     head.append(el("strong", "", labelOf.get(sel) || sel));
     if (sel === centerId) head.append(el("span", "count-chip role-chip", "주인공"));
-    const clear = el("button", "link-btn", "선택 해제"); clear.type = "button";
+    const clear = el("button", "link-btn", "선택 해제");
+    clear.type = "button";
     clear.addEventListener("click", () => select(null));
     head.append(clear);
     info.append(head);
@@ -234,7 +340,11 @@ function renderRelations(container, relations) {
       if (e.from !== sel && e.to !== sel) continue;
       const li = el("li");
       const t = el("div", "gi-line");
-      t.append(tonePill(TONE_COLOR[e.tone] ? e.tone : "neutral"), el("span", "gi-who", `${labelOf.get(e.from) || e.from} ${e.mutual ? "↔" : "→"} ${labelOf.get(e.to) || e.to}`), el("span", "gi-type", e.label || ""));
+      t.append(
+        tonePill(TONE_COLOR[e.tone] ? e.tone : "neutral"),
+        el("span", "gi-who", `${labelOf.get(e.from) || e.from} ${e.mutual ? "↔" : "→"} ${labelOf.get(e.to) || e.to}`),
+        el("span", "gi-type", e.label || "")
+      );
       li.append(t);
       if (e.desc) li.append(el("p", "gi-desc", e.desc));
       list.append(li);
@@ -245,7 +355,8 @@ function renderRelations(container, relations) {
   function select(id) {
     relState.selected = relState.selected === id ? null : id;
     for (const e of edgeEls) e.lg.classList.remove("is-pinned");
-    applyHighlight(); renderInfo();
+    applyHighlight();
+    renderInfo();
     const sel = relState.selected;
     if (sel) {
       const t = selectTarget(sel);
@@ -256,34 +367,73 @@ function renderRelations(container, relations) {
   // ----- 그리기 -----
   function drawGraph() {
     vpH = Math.max(340, Math.min(520, Math.round(1.12 * (lay.height * Math.min(1.25, 340 / lay.width) + 24)))); // 세로 영역: 직전보다 낮춤, 선택해도 불변
-    viewport.style.height = `${vpH}px`; viewport.style.minHeight = `${vpH}px`;
+    viewport.style.height = `${vpH}px`;
+    viewport.style.minHeight = `${vpH}px`;
     viewport.replaceChildren();
-    nodeEls = new Map(); edgeEls = [];
+    nodeEls = new Map();
+    edgeEls = [];
     let nodeSeq = 0;
-    svg = svgEl("svg", { class: "graph", role: "group", "aria-label": "등장인물 관계도", preserveAspectRatio: "xMidYMid meet" });
+    svg = svgEl("svg", {
+      class: "graph",
+      role: "group",
+      "aria-label": "등장인물 관계도",
+      preserveAspectRatio: "xMidYMid meet",
+    });
 
     // 관계 방향 화살표 (from → to). 톤별 색 마커
     const defs = svgEl("defs");
     for (const [tone, color] of Object.entries(TONE_COLOR)) {
-      const mk = svgEl("marker", { id: `edge-arrow-${tone}`, class: "edge-arrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerUnits: "userSpaceOnUse", markerWidth: ARROW_PX, markerHeight: ARROW_PX, orient: "auto-start-reverse" }); // 선 굵기와 무관한 고정 크기, 끝점=화살촉 끝
+      const mk = svgEl("marker", {
+        id: `edge-arrow-${tone}`,
+        class: "edge-arrow",
+        viewBox: "0 0 10 10",
+        refX: 10,
+        refY: 5,
+        markerUnits: "userSpaceOnUse",
+        markerWidth: ARROW_PX,
+        markerHeight: ARROW_PX,
+        orient: "auto-start-reverse",
+      }); // 선 굵기와 무관한 고정 크기, 끝점=화살촉 끝
       mk.append(svgEl("path", { d: "M0 0 L10 5 L0 10 z", fill: color }));
       defs.append(mk);
     }
     svg.append(defs);
 
     // 순서: 선 → 노드 → 라벨 (라벨 배경이 선 위, 노드가 선 위)
-    const lineLayer = svgEl("g", { class: "layer-edges" }), nodeLayer = svgEl("g", { class: "layer-nodes" }), labelLayer = svgEl("g", { class: "layer-labels" });
+    const lineLayer = svgEl("g", { class: "layer-edges" }),
+      nodeLayer = svgEl("g", { class: "layer-nodes" }),
+      labelLayer = svgEl("g", { class: "layer-labels" });
     const pending = [];
     for (const e of lay.edges) {
       const tone = TONE_COLOR[e.tone] ? e.tone : "neutral";
-      const g = svgEl("g", { class: `edge${relations.edges[e.index]?.strong ? " is-strong" : ""}`, "data-from": e.from, "data-to": e.to }); // 주인공과 중요한 관계는 굵게
-      g.append(svgEl("path", { d: e.path, class: "edge-line", stroke: TONE_COLOR[tone], ...(relations.edges[e.index]?.mutual ? { "marker-start": `url(#edge-arrow-${tone})`, "marker-end": `url(#edge-arrow-${tone})` } : { [e.reversed ? "marker-start" : "marker-end"]: `url(#edge-arrow-${tone})` }) })); // 대칭 관계는 양쪽 화살표
+      const g = svgEl("g", {
+        class: `edge${relations.edges[e.index]?.strong ? " is-strong" : ""}`,
+        "data-from": e.from,
+        "data-to": e.to,
+      }); // 주인공과 중요한 관계는 굵게
+      g.append(
+        svgEl("path", {
+          d: e.path,
+          class: "edge-line",
+          stroke: TONE_COLOR[tone],
+          ...(relations.edges[e.index]?.mutual
+            ? { "marker-start": `url(#edge-arrow-${tone})`, "marker-end": `url(#edge-arrow-${tone})` }
+            : { [e.reversed ? "marker-start" : "marker-end"]: `url(#edge-arrow-${tone})` }),
+        })
+      ); // 대칭 관계는 양쪽 화살표
       g.append(svgEl("path", { d: e.path, class: "edge-hit" })); // 넓은 투명 선: 호버·탭 영역
       lineLayer.append(g);
       pending.push({ e, g, tone });
     }
     for (const n of lay.nodes) {
-      const g = svgEl("g", { class: `node${n.id === centerId ? " is-center" : ""}${nodesIn.find((x) => x.id === n.id)?.key ? " is-key" : ""}`, "data-id": n.id, tabindex: 0, role: "button", "aria-label": `${n.label} 선택`, "aria-pressed": "false" });
+      const g = svgEl("g", {
+        class: `node${n.id === centerId ? " is-center" : ""}${nodesIn.find((x) => x.id === n.id)?.key ? " is-key" : ""}`,
+        "data-id": n.id,
+        tabindex: 0,
+        role: "button",
+        "aria-label": `${n.label} 선택`,
+        "aria-pressed": "false",
+      });
       g.append(svgEl("circle", { cx: n.x, cy: n.y, r: n.r, class: "node-circle" }));
       const imgUrl = imageOf.get(n.id);
       if (imgUrl) {
@@ -292,11 +442,21 @@ function renderRelations(container, relations) {
         const cp = svgEl("clipPath", { id: cid });
         cp.append(svgEl("circle", { cx: n.x, cy: n.y, r: n.r }));
         const im = svgEl("image", {
-          x: n.x - n.r, y: n.y - n.r, width: n.r * 2, height: n.r * 2, href: imgUrl,
-          preserveAspectRatio: "xMidYMid slice", "clip-path": `url(#${cid})`, class: "node-image", referrerpolicy: "no-referrer",
+          x: n.x - n.r,
+          y: n.y - n.r,
+          width: n.r * 2,
+          height: n.r * 2,
+          href: imgUrl,
+          preserveAspectRatio: "xMidYMid slice",
+          "clip-path": `url(#${cid})`,
+          class: "node-image",
+          referrerpolicy: "no-referrer",
         });
         im.addEventListener("load", () => im.classList.add("is-loaded"));
-        im.addEventListener("error", () => { im.remove(); cp.remove(); });
+        im.addEventListener("error", () => {
+          im.remove();
+          cp.remove();
+        });
         g.append(cp, im);
       }
       const t = svgEl("text", { class: imgUrl ? "node-text on-image" : "node-text" });
@@ -306,16 +466,29 @@ function renderRelations(container, relations) {
         t.append(ts);
       });
       g.append(t);
-      g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(n.id); } });
-      nodeEls.set(n.id, g); nodeLayer.append(g);
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          select(n.id);
+        }
+      });
+      nodeEls.set(n.id, g);
+      nodeLayer.append(g);
     }
     for (const { e, g, tone } of pending) {
       const lb = e.label;
       const lg = svgEl("g", { class: "edge-label-group" });
-      lg.append(svgEl("rect", {
-        x: lb.x - lb.w / 2, y: lb.y - lb.h / 2, width: lb.w, height: lb.h, rx: 6,
-        class: "edge-label-bg", stroke: TONE_COLOR[tone],
-      }));
+      lg.append(
+        svgEl("rect", {
+          x: lb.x - lb.w / 2,
+          y: lb.y - lb.h / 2,
+          width: lb.w,
+          height: lb.h,
+          rx: 6,
+          class: "edge-label-bg",
+          stroke: TONE_COLOR[tone],
+        })
+      );
       const t = svgEl("text", { class: "edge-label" });
       lb.lines.forEach((line, i) => {
         const ts = svgEl("tspan", { x: lb.x, y: lb.y - lb.h / 2 + L.LABEL_PAD_Y + L.LABEL_LH * (i + 0.5) });
@@ -339,13 +512,22 @@ function renderRelations(container, relations) {
   // ----- 끌어서 이동 / 휠·핀치 확대 / 탭 선택 -----
   function bindPointer() {
     const ptrs = new Map();
-    let drag = null, pinch = null;
+    let drag = null,
+      pinch = null;
     svg.addEventListener("pointerdown", (ev) => {
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
       ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-      try { svg.setPointerCapture(ev.pointerId); } catch { /* 캡처 실패 무시 */ }
-      if (anim) { cancelAnimationFrame(anim); anim = null; }
-      if (ptrs.size === 1) drag = { sx: ev.clientX, sy: ev.clientY, cx: v.cx, cy: v.cy, moved: false, target: ev.target };
+      try {
+        svg.setPointerCapture(ev.pointerId);
+      } catch {
+        /* 캡처 실패 무시 */
+      }
+      if (anim) {
+        cancelAnimationFrame(anim);
+        anim = null;
+      }
+      if (ptrs.size === 1)
+        drag = { sx: ev.clientX, sy: ev.clientY, cx: v.cx, cy: v.cy, moved: false, target: ev.target };
       else if (ptrs.size === 2) {
         const [a, b] = [...ptrs.values()];
         pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, w: v.w };
@@ -357,22 +539,28 @@ function renderRelations(container, relations) {
       ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (ptrs.size >= 2 && pinch) {
         const [a, b] = [...ptrs.values()];
-        v.w = clampW(pinch.w * (pinch.d / (Math.hypot(a.x - b.x, a.y - b.y) || 1))); v.auto = false; applyView();
+        v.w = clampW(pinch.w * (pinch.d / (Math.hypot(a.x - b.x, a.y - b.y) || 1)));
+        v.auto = false;
+        applyView();
         return;
       }
       if (!drag) return;
-      const dx = ev.clientX - drag.sx, dy = ev.clientY - drag.sy;
+      const dx = ev.clientX - drag.sx,
+        dy = ev.clientY - drag.sy;
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-      drag.moved = true; v.auto = false;
+      drag.moved = true;
+      v.auto = false;
       const k = v.w / vpSize().W;
-      v.cx = Math.max(0, Math.min(lay.width, drag.cx - dx * k)); v.cy = Math.max(0, Math.min(lay.height, drag.cy - dy * k));
+      v.cx = Math.max(0, Math.min(lay.width, drag.cx - dx * k));
+      v.cy = Math.max(0, Math.min(lay.height, drag.cy - dy * k));
       applyView();
     });
     const end = (ev, cancelled) => {
       if (!ptrs.delete(ev.pointerId)) return;
       if (ptrs.size < 2) pinch = null;
       if (ptrs.size === 0 && drag) {
-        const d = drag; drag = null;
+        const d = drag;
+        drag = null;
         if (!d.moved && !cancelled) tap(d.target);
       }
     };
@@ -382,9 +570,13 @@ function renderRelations(container, relations) {
   }
   function tap(target) {
     const nodeG = target?.closest?.(".node");
-    if (nodeG) { select(nodeG.getAttribute("data-id")); return; }
+    if (nodeG) {
+      select(nodeG.getAttribute("data-id"));
+      return;
+    }
     const edgeG = target?.closest?.(".edge");
-    if (edgeG) { // 터치: 탭하면 관계명 고정 표시/숨김
+    if (edgeG) {
+      // 터치: 탭하면 관계명 고정 표시/숨김
       const entry = edgeEls.find((q) => q.g === edgeG);
       if (entry) entry.lg.classList.toggle("is-pinned");
       return;
@@ -395,15 +587,38 @@ function renderRelations(container, relations) {
 
   zoomInBtn.addEventListener("click", () => zoomBy(1 / 1.35));
   zoomOutBtn.addEventListener("click", () => zoomBy(1.35));
-  fitBtn.addEventListener("click", () => { if (relState.selected) select(null); else doFit(true); }); // 전체 보기
+  fitBtn.addEventListener("click", () => {
+    if (relState.selected) select(null);
+    else doFit(true);
+  }); // 전체 보기
 
   // 탭이 숨겨졌다가 보이거나 패널 폭이 바뀌면 다시 맞춤 (사용자가 조작 전일 때만)
   let ro = null;
-  try { ro = new ResizeObserver(() => { if (v.auto) doFit(false); else applyView(); }); ro.observe(viewport); } catch { /* 미지원 */ }
-  container._relCleanup = () => { if (anim) cancelAnimationFrame(anim); if (ro) ro.disconnect(); container._relCleanup = null; };
+  try {
+    ro = new ResizeObserver(() => {
+      if (v.auto) doFit(false);
+      else applyView();
+    });
+    ro.observe(viewport);
+  } catch {
+    /* 미지원 */
+  }
+  container._relCleanup = () => {
+    if (anim) cancelAnimationFrame(anim);
+    if (ro) ro.disconnect();
+    container._relCleanup = null;
+  };
 
-  drawGraph(); doFit(false); renderInfo();
-  if (relState.selected) { const t = selectTarget(relState.selected); if (t) { Object.assign(v, t, { auto: false }); applyView(); } }
+  drawGraph();
+  doFit(false);
+  renderInfo();
+  if (relState.selected) {
+    const t = selectTarget(relState.selected);
+    if (t) {
+      Object.assign(v, t, { auto: false });
+      applyView();
+    }
+  }
 }
 
 // 화면 구성 갱신 (호출부 이름 유지): 실제 데이터 있으면 결과 탭, 없으면 시작 안내
@@ -456,7 +671,15 @@ function setupTabs() {
 const MSG_EXTRACT = "zeta-companion/extract-messages";
 // 폴백 content script 주입 파일 목록. manifest.json content_scripts js와 같은 순서
 // (sidepanel.js·characters.js 두 곳 사용 — 추가/삭제 시 manifest와 함께 수정)
-const CONTENT_SCRIPT_FILES = ["storage/collectStore.js", "content/contentDom.js", "content/contentExtract.js", "content/contentProfile.js", "content/contentScroll.js", "content/contentJob.js", "content/content.js"];
+const CONTENT_SCRIPT_FILES = [
+  "storage/collectStore.js",
+  "content/contentDom.js",
+  "content/contentExtract.js",
+  "content/contentProfile.js",
+  "content/contentScroll.js",
+  "content/contentJob.js",
+  "content/content.js",
+];
 const ZETA_ORIGIN = "https://zeta-ai.io";
 const TYPE_LABEL = { user: "사용자", narration: "나레이션", character: "등장인물" };
 
@@ -574,7 +797,10 @@ async function fetchConversation() {
     const { code, message } = errors[0].response.error;
     throw new CompanionError(code, message, { hints: HINTS[code] || [], detail: { frames } });
   }
-  throw new CompanionError("NO_RESPONSE", "페이지에서 응답이 없어요.", { hints: HINTS.NO_RESPONSE, detail: { frames } });
+  throw new CompanionError("NO_RESPONSE", "페이지에서 응답이 없어요.", {
+    hints: HINTS.NO_RESPONSE,
+    detail: { frames },
+  });
 }
 
 function toUiError(err) {
@@ -597,28 +823,45 @@ function collectIssues(meta, messages) {
     const where = meta.rowsLocation === "shadow-root" ? "Shadow DOM" : "iframe";
     issues.push(`채팅이 페이지 본문이 아니라 ${where} 안에서 발견됐어요.`);
   }
-  if (meta.looseRows > 0) issues.push(`id가 message-MESSAGE-로 시작하지 않는 행 ${meta.looseRows}개는 data-index 래퍼 기준으로 읽었어요. (예: 스와이프로 넘기는 최신 답변)`);
-  if (meta.inactiveSlides > 0) issues.push(`스와이프의 다른 답변 ${meta.inactiveSlides}개는 지금 보이는 답변이 아니라서 제외했어요.`);
+  if (meta.looseRows > 0)
+    issues.push(
+      `id가 message-MESSAGE-로 시작하지 않는 행 ${meta.looseRows}개는 data-index 래퍼 기준으로 읽었어요. (예: 스와이프로 넘기는 최신 답변)`
+    );
+  if (meta.inactiveSlides > 0)
+    issues.push(`스와이프의 다른 답변 ${meta.inactiveSlides}개는 지금 보이는 답변이 아니라서 제외했어요.`);
   if (meta.duplicateRows > 0) issues.push(`중복된 메시지 행 ${meta.duplicateRows}개는 한 번만 담았어요.`);
   if (meta.orderAdjusted) issues.push("DOM 순서와 data-index가 달라 data-index 기준으로 정렬했어요.");
   if (meta.orderSource === "dom") issues.push("data-index를 확인하지 못해 DOM 순서를 그대로 사용했어요.");
   if (meta.missingIndexes.count > 0) {
-    issues.push(`data-index 중간에 비어 있는 번호가 ${meta.missingIndexes.count}개 있어요 (예: ${meta.missingIndexes.sample.join(", ")}).`);
+    issues.push(
+      `data-index 중간에 비어 있는 번호가 ${meta.missingIndexes.count}개 있어요 (예: ${meta.missingIndexes.sample.join(", ")}).`
+    );
   }
   if (meta.skipped.length) {
     const byReason = {};
     for (const s of meta.skipped) byReason[s.reason] = (byReason[s.reason] || 0) + 1;
-    const text = Object.entries(byReason).map(([r, n]) => `${r} ${n}개`).join(", ");
+    const text = Object.entries(byReason)
+      .map(([r, n]) => `${r} ${n}개`)
+      .join(", ");
     issues.push(`읽지 못하고 건너뛴 항목 ${meta.skipped.length}개 (${text}).`);
   }
   if (meta.unclassified.length) {
-    issues.push(`말풍선 유형(bg-bubble-user / bg-gray-sub1 / bg-gray-main)을 찾지 못한 항목 ${meta.unclassified.length}개.`);
+    issues.push(
+      `말풍선 유형(bg-bubble-user / bg-gray-sub1 / bg-gray-main)을 찾지 못한 항목 ${meta.unclassified.length}개.`
+    );
   }
   if (meta.orphanChats.count > 0) {
-    issues.push(`메시지 행(id가 message-MESSAGE-로 시작하는 요소) 밖에 .chat이 ${meta.orphanChats.count}개 더 있어요. 화면에는 보이는데 패널에 없는 메시지가 있는지 확인해 주세요. (내용 앞부분과 경로는 '자세한 진단 정보'에 있어요)`);
+    issues.push(
+      `메시지 행(id가 message-MESSAGE-로 시작하는 요소) 밖에 .chat이 ${meta.orphanChats.count}개 더 있어요. 화면에는 보이는데 패널에 없는 메시지가 있는지 확인해 주세요. (내용 앞부분과 경로는 '자세한 진단 정보'에 있어요)`
+    );
   }
-  const avatarDiffers = messages.filter((m) => m.type !== "narration" && m.avatar && m.speaker && m.avatar !== m.speaker).length;
-  if (avatarDiffers) issues.push(`이름 표시와 프로필 이미지 이름이 다른 메시지 ${avatarDiffers}개 (화면에 표시된 이름 기준으로 화자를 정했어요).`);
+  const avatarDiffers = messages.filter(
+    (m) => m.type !== "narration" && m.avatar && m.speaker && m.avatar !== m.speaker
+  ).length;
+  if (avatarDiffers)
+    issues.push(
+      `이름 표시와 프로필 이미지 이름이 다른 메시지 ${avatarDiffers}개 (화면에 표시된 이름 기준으로 화자를 정했어요).`
+    );
   const noSpeaker = messages.filter((m) => m.type !== "narration" && !m.speaker).length;
   if (noSpeaker) issues.push(`화자 이름을 읽지 못한 메시지 ${noSpeaker}개.`);
   return issues;
@@ -679,7 +922,14 @@ function renderSummaryCard(messages, meta) {
       : `일부만 불러왔을 수 있어요. ${COLLECT_REASON[fc.reason] || "다시 시도해 주세요."}`;
   }
   card.append(el("p", "hint-text", note));
-  if (!fc && meta.indexRange) card.append(el("p", "hint-text dev-only", `data-index ${meta.indexRange.first}–${meta.indexRange.last}${meta.indexRange.first > 0 ? " (이보다 위쪽 이전 메시지는 미포함)" : ""}`));
+  if (!fc && meta.indexRange)
+    card.append(
+      el(
+        "p",
+        "hint-text dev-only",
+        `data-index ${meta.indexRange.first}–${meta.indexRange.last}${meta.indexRange.first > 0 ? " (이보다 위쪽 이전 메시지는 미포함)" : ""}`
+      )
+    );
 
   const foot = el("div", "summary-foot");
   foot.append(el("span", "", `${formatTime(meta.extractedAt)} 기준`));
@@ -712,7 +962,11 @@ function renderSpeakersCard(messages) {
   const wrap = el("div", "chips");
   for (const s of map.values()) {
     const chip = el("span", "speaker-chip");
-    chip.append(el("span", `tag tag--${s.type}`, TYPE_LABEL[s.type]), el("b", "", s.name), el("span", "count", `${s.count}`));
+    chip.append(
+      el("span", `tag tag--${s.type}`, TYPE_LABEL[s.type]),
+      el("b", "", s.name),
+      el("span", "count", `${s.count}`)
+    );
     wrap.append(chip);
   }
   card.append(wrap);
@@ -731,8 +985,36 @@ function renderIssuesCard(issues, meta) {
 
   const details = el("details");
   details.append(el("summary", "", "자세한 진단 정보"));
-  const { skipped, unclassified, orphanChats, missingIndexes, indexRange, orderSource, orderAdjusted, rowCount, looseRows, inactiveSlides } = meta;
-  details.append(el("pre", "debug", stringify({ rowCount, looseRows, inactiveSlides, indexRange, orderSource, orderAdjusted, missingIndexes, skipped, unclassified, orphanChats })));
+  const {
+    skipped,
+    unclassified,
+    orphanChats,
+    missingIndexes,
+    indexRange,
+    orderSource,
+    orderAdjusted,
+    rowCount,
+    looseRows,
+    inactiveSlides,
+  } = meta;
+  details.append(
+    el(
+      "pre",
+      "debug",
+      stringify({
+        rowCount,
+        looseRows,
+        inactiveSlides,
+        indexRange,
+        orderSource,
+        orderAdjusted,
+        missingIndexes,
+        skipped,
+        unclassified,
+        orphanChats,
+      })
+    )
+  );
   card.append(details);
   return card;
 }
@@ -784,13 +1066,20 @@ async function copyText(button, text, label) {
     console.error("[Zeta Companion] 복사 실패:", err);
     button.textContent = "복사 실패";
   }
-  setTimeout(() => { button.textContent = label; }, 1500);
+  setTimeout(() => {
+    button.textContent = label;
+  }, 1500);
 }
 
 // 요청 형태(speaker, type, content, order)만 복사
 async function copyJson(button) {
   if (!state.conversation) return;
-  const data = state.conversation.messages.map(({ speaker, type, content, order }) => ({ speaker, type, content, order }));
+  const data = state.conversation.messages.map(({ speaker, type, content, order }) => ({
+    speaker,
+    type,
+    content,
+    order,
+  }));
   await copyText(button, JSON.stringify(data, null, 2), "JSON 복사");
 }
 
@@ -802,7 +1091,13 @@ function setStatusRaw(text, kind = "") {
   status.className = `source-status${kind ? ` is-${kind}` : ""}`;
   // 완료 문구는 잠깐만 표시 (경고·오류는 유지)
   clearTimeout(statusTimer);
-  if (kind === "ok") statusTimer = setTimeout(() => { if (status.textContent === text) { status.textContent = ""; status.className = "source-status"; } }, 4000);
+  if (kind === "ok")
+    statusTimer = setTimeout(() => {
+      if (status.textContent === text) {
+        status.textContent = "";
+        status.className = "source-status";
+      }
+    }, 4000);
 }
 
 // ---------- 5단계: 전체 대화 수집 (content.js 스크롤 수집, 여기선 시작/진행/취소) ----------
@@ -840,19 +1135,33 @@ state.cancelCollect = false;
 state.forceFull = false;
 
 // 실패 사유 + 어느 단계에서 멈췄는지 (순서 확인 단계 사유는 따로 표시)
-const VERIFY_REASONS = ["INVALID_INDEX", "DUPLICATE_INDEX", "DUPLICATE_ROW_KEY", "INDEX_GAP", "ORDER_MISMATCH", "UNSTABLE_LOADING"];
+const VERIFY_REASONS = [
+  "INVALID_INDEX",
+  "DUPLICATE_INDEX",
+  "DUPLICATE_ROW_KEY",
+  "INDEX_GAP",
+  "ORDER_MISMATCH",
+  "UNSTABLE_LOADING",
+];
 function collectFailText(reason, detail) {
   const why = COLLECT_REASON[reason] || "원인 불명";
   const verify = VERIFY_REASONS.includes(reason) || detail?.stage === "verify" || detail?.stage === "verify-top";
   const text = verify ? `대화 순서 확인 단계: ${why}` : detail?.stage === "scan" ? `이전 대화 확인 단계: ${why}` : why;
   // 개발자 모드: 정확한 사유 코드와 상세값(번호·개수 등 메타 정보만, 대화 내용 없음)을 함께 표시
-  if (document.body.classList.contains("dev-mode") && reason) { let d = ""; try { d = detail ? JSON.stringify(detail).slice(0, 220) : ""; } catch (_) {} return `${text} [${reason}${d ? " " + d : ""}]`; }
+  if (document.body.classList.contains("dev-mode") && reason) {
+    let d = "";
+    try {
+      d = detail ? JSON.stringify(detail).slice(0, 220) : "";
+    } catch (_) {}
+    return `${text} [${reason}${d ? " " + d : ""}]`;
+  }
   return text;
 }
 
 // 수집 단계 문구 (content.js progress.phase: bottom → scan → verify → restore → done)
 function collectProgressText(p) {
-  state.collectLoaded = p.loaded; window.ZetaAnalysis?.renderStats?.(); // 현황 '수집 중' 갱신
+  state.collectLoaded = p.loaded;
+  window.ZetaAnalysis?.renderStats?.(); // 현황 '수집 중' 갱신
   if (p.phase === "bottom") return "최신 대화 확인 중…";
   if (p.phase === "verify") return "대화 순서 확인 중…";
   if (p.phase === "restore") return "화면 위치 되돌리는 중…";
@@ -868,21 +1177,41 @@ async function fullCollectConversation(base, onProgress, { attach = false, resum
   const roomId = ZetaStore.roomIdFromUrl(base.meta.tabUrl);
   const send = (type, extra = {}) => chrome.tabs.sendMessage(tabId, { type, ...extra }, { frameId });
   if (!attach) {
-    const start = await send(MSG_COLLECT.start, { roomId, roomTitle: (await window.ZetaRoomJobs?.titleFor(tabId, roomId)) || "", tabId, frameId, resume, ...(anchors ? { anchors, noCheckpoint: true } : {}) }); // 따라잡기: 기존 체크포인트 보존 위해 체크포인트 없이
+    const start = await send(MSG_COLLECT.start, {
+      roomId,
+      roomTitle: (await window.ZetaRoomJobs?.titleFor(tabId, roomId)) || "",
+      tabId,
+      frameId,
+      resume,
+      ...(anchors ? { anchors, noCheckpoint: true } : {}),
+    }); // 따라잡기: 기존 체크포인트 보존 위해 체크포인트 없이
     if (!start?.ok) throw new Error(start?.error?.message || "전체 수집을 시작하지 못했어요.");
-    if (start.reused && start.sameRoom === false) throw new Error("다른 채팅방의 수집이 아직 진행 중이에요. 끝난 뒤 다시 눌러 주세요.");
+    if (start.reused && start.sameRoom === false)
+      throw new Error("다른 채팅방의 수집이 아직 진행 중이에요. 끝난 뒤 다시 눌러 주세요.");
   }
   let cancelSent = false;
   for (;;) {
     await sleepMs(350);
-    if (state.cancelCollect && !cancelSent) { cancelSent = true; await send(MSG_COLLECT.cancel).catch(() => {}); }
+    if (state.cancelCollect && !cancelSent) {
+      cancelSent = true;
+      await send(MSG_COLLECT.cancel).catch(() => {});
+    }
     const st = await send(MSG_COLLECT.status);
     if (!st?.ok) throw new Error(st?.error?.message || "수집 상태를 확인하지 못했어요.");
     onProgress(st.progress, st);
     if (st.state === "running") continue;
     if (st.state === "error") throw new Error(st.error?.message || "수집 중 오류가 났어요.");
     const r = st.result;
-    r.meta = { ...r.meta, jobId: st.jobId, frameId, tabId, tabUrl: base.meta.tabUrl, tabTitle: base.meta.tabTitle, framesChecked: base.meta.framesChecked, indexRange: base.meta.indexRange };
+    r.meta = {
+      ...r.meta,
+      jobId: st.jobId,
+      frameId,
+      tabId,
+      tabUrl: base.meta.tabUrl,
+      tabTitle: base.meta.tabTitle,
+      framesChecked: base.meta.framesChecked,
+      indexRange: base.meta.indexRange,
+    };
     return r;
   }
 }
@@ -890,7 +1219,11 @@ async function fullCollectConversation(base, onProgress, { attach = false, resum
 function setupChatLoader(activateTab) {
   const button = document.getElementById("load-chat");
   // 수집 중단: 별도 버튼 없이 메인 버튼이 "수집 중단"으로 전환됨 (analysisUi.mainModel)
-  const cancelCollect = () => { state.cancelCollect = true; setStatusRaw("수집을 중단하는 중…", ""); window.ZetaAnalysis?.updateMainButton?.(); };
+  const cancelCollect = () => {
+    state.cancelCollect = true;
+    setStatusRaw("수집을 중단하는 중…", "");
+    window.ZetaAnalysis?.updateMainButton?.();
+  };
   const CS = () => window.ZetaCollectStore;
   const handledJobs = new Set();
   // opts.attach: 진행 중인 작업에 붙기 / opts.adopt: 패널이 없는 동안 끝난 작업 결과 가져오기
@@ -900,8 +1233,14 @@ function setupChatLoader(activateTab) {
     const startTab = await getActiveTab().catch(() => null);
     const runRoom = startTab && isZetaUrl(startTab.url) ? ZetaStore.roomIdFromUrl(startTab.url) : null;
     state.loadRoom = runRoom; // 이 작업이 속한 방 (다른 방으로 이동해도 바뀌지 않음)
-    const inRoom = () => !runRoom || !window.ZetaRoomJobs || window.ZetaRoomJobs._current() === runRoom || window.ZetaRoomJobs._current() === null;
-    const setStatus = (text, kind) => { if (inRoom()) setStatusRaw(text, kind); }; // 다른 방에서는 이 작업의 안내 문구를 현재 화면에 쓰지 않음 (다른 채팅방 작업 영역이 대신 표시)
+    const inRoom = () =>
+      !runRoom ||
+      !window.ZetaRoomJobs ||
+      window.ZetaRoomJobs._current() === runRoom ||
+      window.ZetaRoomJobs._current() === null;
+    const setStatus = (text, kind) => {
+      if (inRoom()) setStatusRaw(text, kind);
+    }; // 다른 방에서는 이 작업의 안내 문구를 현재 화면에 쓰지 않음 (다른 채팅방 작업 영역이 대신 표시)
     state.collectLoaded = null;
     window.ZetaAnalysis?.renderStats?.();
     button.disabled = true;
@@ -912,22 +1251,48 @@ function setupChatLoader(activateTab) {
       let data = opts.adopt || (await fetchConversation());
       const roomId = ZetaStore.roomIdFromUrl(data.meta?.tabUrl);
       // 5단계: 처음/"전체 다시 확인"이면 위로 스크롤해 처음까지 수집, 이후엔 현재 화면의 새 메시지만
-      if (!opts.adopt && window.ZetaAnalysis && (opts.attach || (await window.ZetaAnalysis.needsFullScan(data, state.forceFull)))) {
+      if (
+        !opts.adopt &&
+        window.ZetaAnalysis &&
+        (opts.attach || (await window.ZetaAnalysis.needsFullScan(data, state.forceFull)))
+      ) {
         state.cancelCollect = false;
-        state.collecting = true; window.ZetaAnalysis?.updateMainButton?.(); // 메인 버튼 → 수집 중단
-        let resume = false, anchors = null;
+        state.collecting = true;
+        window.ZetaAnalysis?.updateMainButton?.(); // 메인 버튼 → 수집 중단
+        let resume = false,
+          anchors = null;
         if (!opts.attach && roomId && CS()) {
           anchors = (await window.ZetaAnalysis?.catchupAnchors?.(data, state.forceFull)) || null; // 저장분이 있으면 새 메시지만 따라잡기
-          const m = await CS().loadMeta(roomId).catch(() => null);
+          const m = await CS()
+            .loadMeta(roomId)
+            .catch(() => null);
           resume = !anchors && !state.forceFull && !!m && CS().RESUMABLE.includes(m.state) && m.count > 0; // 중단된 체크포인트 있으면 이어서
-          if (!resume && !anchors && m) await CS().clear(roomId).catch(() => {}); // 처음부터 다시: 이전 체크포인트 정리 (따라잡기는 기존 체크포인트를 건드리지 않음)
+          if (!resume && !anchors && m)
+            await CS()
+              .clear(roomId)
+              .catch(() => {}); // 처음부터 다시: 이전 체크포인트 정리 (따라잡기는 기존 체크포인트를 건드리지 않음)
         }
-        setStatus(anchors ? "새 대화만 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요." : resume ? "저장된 수집분에서 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요." : "처음부터 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요.");
+        setStatus(
+          anchors
+            ? "새 대화만 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요."
+            : resume
+              ? "저장된 수집분에서 이어서 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요."
+              : "처음부터 불러오는 중이에요. 채팅 화면이 위아래로 움직일 수 있어요."
+        );
         try {
-          data = await fullCollectConversation(data, (p) => setStatus(collectProgressText(p)), { attach: !!opts.attach, resume, anchors });
+          data = await fullCollectConversation(data, (p) => setStatus(collectProgressText(p)), {
+            attach: !!opts.attach,
+            resume,
+            anchors,
+          });
         } catch (err) {
           console.error("[Zeta Companion] 전체 수집 실패:", err?.message);
-          data.meta.fullCollect = { complete: false, reason: "COLLECT_FAILED", loaded: data.messages.length, message: err?.message };
+          data.meta.fullCollect = {
+            complete: false,
+            reason: "COLLECT_FAILED",
+            loaded: data.messages.length,
+            message: err?.message,
+          };
         } finally {
           state.collecting = false;
           state.forceFull = false;
@@ -939,9 +1304,14 @@ function setupChatLoader(activateTab) {
       if (fc?.complete) completedRoom = roomId;
       if (fc?.complete && data.meta?.jobId) handledJobs.add(data.meta.jobId); // 완료 처리한 작업은 복구 때 다시 가져오지 않음 (중단된 작업은 같은 id로 재개되므로 제외)
       setStatus(
-        fc ? (fc.complete ? (fc.mode === "catchup" ? `새 대화를 이어서 불러왔어요. (이어 붙인 구간 ${data.messages.length}개 확인)` : `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.`) : `모은 ${data.messages.length}개는 저장돼 있어요. (${collectFailText(fc.reason, fc.detail)})`)
-           : `대화 ${data.messages.length}개를 불러왔어요.`,
-        fc && !fc.complete ? "error" : "ok",
+        fc
+          ? fc.complete
+            ? fc.mode === "catchup"
+              ? `새 대화를 이어서 불러왔어요. (이어 붙인 구간 ${data.messages.length}개 확인)`
+              : `대화 ${data.messages.length}개를 처음부터 끝까지 불러왔어요.`
+            : `모은 ${data.messages.length}개는 저장돼 있어요. (${collectFailText(fc.reason, fc.detail)})`
+          : `대화 ${data.messages.length}개를 불러왔어요.`,
+        fc && !fc.complete ? "error" : "ok"
       );
     } catch (err) {
       console.error("[Zeta Companion]", err);
@@ -949,7 +1319,8 @@ function setupChatLoader(activateTab) {
       state.error = toUiError(err);
       setStatus(state.error.message, "error");
     } finally {
-      state.loading = false; state.loadRoom = null;
+      state.loading = false;
+      state.loadRoom = null;
       state.collectLoaded = null;
       button.disabled = false;
       state.collecting = false;
@@ -958,15 +1329,21 @@ function setupChatLoader(activateTab) {
       // 3단계: 대화 로드 후 프로필 자동 수집 (백그라운드, 대기 안 함)
       // 4단계: 수집 끝난 뒤(팝업 충돌 방지) AI 분석. 동의·키 없으면 API 호출 없이 안내만 갱신
       const fcDone = state.conversation?.meta?.fullCollect;
-      if (state.conversation && !(fcDone && fcDone.complete !== true)) { // 수집 완료(또는 빠른 불러오기)일 때만 프로필·분석
+      if (state.conversation && !(fcDone && fcDone.complete !== true)) {
+        // 수집 완료(또는 빠른 불러오기)일 때만 프로필·분석
         const conv = state.conversation;
         state.pipelineBusy = true; // 프로필·분석이 끝날 때까지 메인 버튼 잠금
-        const collecting = window.ZetaCharacters ? Promise.resolve(window.ZetaCharacters.collect(conv)).catch(() => {}) : Promise.resolve();
+        const collecting = window.ZetaCharacters
+          ? Promise.resolve(window.ZetaCharacters.collect(conv)).catch(() => {})
+          : Promise.resolve();
         collecting
           .then(() => (window.ZetaAnalysis ? window.ZetaAnalysis.onConversationLoaded(conv) : null))
           .then(() => finishCheckpoint(completedRoom))
           .catch(() => {})
-          .then(() => { state.pipelineBusy = false; window.ZetaAnalysis?.updateMainButton?.(); });
+          .then(() => {
+            state.pipelineBusy = false;
+            window.ZetaAnalysis?.updateMainButton?.();
+          });
       }
       window.ZetaAnalysis?.updateMainButton?.();
     }
@@ -976,7 +1353,10 @@ function setupChatLoader(activateTab) {
   async function finishCheckpoint(roomId) {
     if (!roomId || !CS()) return;
     const conv = await window.AiStore?.loadConversation(roomId).catch(() => null);
-    if (conv?.sync?.initialCollectionCompleted) await CS().clear(roomId).catch(() => {});
+    if (conv?.sync?.initialCollectionCompleted)
+      await CS()
+        .clear(roomId)
+        .catch(() => {});
   }
 
   // 패널을 열었을 때/탭·방이 바뀌었을 때: 진행 중 작업에 붙기, 끝난 작업 가져오기, 중단된 작업 안내
@@ -992,8 +1372,12 @@ function setupChatLoader(activateTab) {
       if (!meta) return;
       if (meta.state === "running" || meta.state === "verifying") {
         const alive = await probeJob(tab.id);
-        if (alive) { await runLoad({ attach: true }); return; }
-        if (Date.now() - (meta.updatedAt || 0) > 8000) await CS().patchMeta(roomId, { state: "interrupted", reason: "NO_ACTIVE_JOB" });
+        if (alive) {
+          await runLoad({ attach: true });
+          return;
+        }
+        if (Date.now() - (meta.updatedAt || 0) > 8000)
+          await CS().patchMeta(roomId, { state: "interrupted", reason: "NO_ACTIVE_JOB" });
         else return;
       }
       const cur = await CS().loadMeta(roomId);
@@ -1002,7 +1386,19 @@ function setupChatLoader(activateTab) {
         handledJobs.add(cur.jobId);
         const saved = await CS().load(roomId);
         if (saved?.messages.length) {
-          const base = { ok: true, messages: saved.messages, meta: { ...(cur.contentMeta || {}), jobId: cur.jobId, fullCollect: cur.fullCollect, tabId: tab.id, frameId: cur.frameId, tabUrl: tab.url, tabTitle: window.ZetaRoomJobs?.titleOf(roomId) || "" } };
+          const base = {
+            ok: true,
+            messages: saved.messages,
+            meta: {
+              ...(cur.contentMeta || {}),
+              jobId: cur.jobId,
+              fullCollect: cur.fullCollect,
+              tabId: tab.id,
+              frameId: cur.frameId,
+              tabUrl: tab.url,
+              tabTitle: window.ZetaRoomJobs?.titleOf(roomId) || "",
+            },
+          };
           await runLoad({ adopt: base });
         }
       } else if (CS().RESUMABLE.includes(cur.state)) {
@@ -1027,7 +1423,9 @@ function setupChatLoader(activateTab) {
         const st = await chrome.tabs.sendMessage(tabId, { type: MSG_COLLECT.status }, { frameId }).catch(() => null);
         if (st?.ok && st.state === "running") return true;
       }
-    } catch { /* 연결 실패 = 없음 */ }
+    } catch {
+      /* 연결 실패 = 없음 */
+    }
     return false;
   }
 
@@ -1036,20 +1434,29 @@ function setupChatLoader(activateTab) {
     const act = state.forceFull ? "load" : button.dataset.action;
     if (act === "analyze") window.ZetaAnalysis?.analyzeNow();
     else if (act === "retry") window.ZetaAnalysis?.retryNow();
-    else if (act === "cancel") window.ZetaAnalysis?.cancelNow(); // AI 분석 중단 (수집 중단과 별개)
-    else if (act === "cancel-collect") cancelCollect(); // 대화 수집 중단
+    else if (act === "cancel")
+      window.ZetaAnalysis?.cancelNow(); // AI 분석 중단 (수집 중단과 별개)
+    else if (act === "cancel-collect")
+      cancelCollect(); // 대화 수집 중단
     else if (act === "settings") showSettings();
     else if (act !== "none") runLoad();
   });
-  window.ZetaRoomJobs?.onRoomChange((room) => { // 방이 바뀌면 이전 방의 상태 문구·수집 중단 버튼이 남지 않게 정리 (새 방의 상태는 아래 복구가 다시 채움)
+  window.ZetaRoomJobs?.onRoomChange((room) => {
+    // 방이 바뀌면 이전 방의 상태 문구·수집 중단 버튼이 남지 않게 정리 (새 방의 상태는 아래 복구가 다시 채움)
     if (state.loadRoom && state.loadRoom === room) return; // 작업 중이던 방으로 돌아옴 → 그대로
-    setStatusRaw("", ""); window.ZetaAnalysis?.updateMainButton?.();
+    setStatusRaw("", "");
+    window.ZetaAnalysis?.updateMainButton?.();
   });
   restoreCollect();
   let restoreTimer = null;
-  const scheduleRestore = () => { clearTimeout(restoreTimer); restoreTimer = setTimeout(restoreCollect, 400); };
+  const scheduleRestore = () => {
+    clearTimeout(restoreTimer);
+    restoreTimer = setTimeout(restoreCollect, 400);
+  };
   chrome.tabs.onActivated.addListener(scheduleRestore);
-  chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url) scheduleRestore(); });
+  chrome.tabs.onUpdated.addListener((_id, info) => {
+    if (info.url) scheduleRestore();
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && Object.keys(changes).some((k) => /^zc:collect:[^:]+$/.test(k))) scheduleRestore();
   });
@@ -1060,12 +1467,23 @@ function setupChatLoader(activateTab) {
 function setupDevMode() {
   const box = document.getElementById("dev-mode");
   let on = false;
-  try { on = localStorage.getItem("zc:dev") === "1"; } catch { /* 저장소 불가 → 기본 숨김 */ }
-  const apply = (v) => { document.body.classList.toggle("dev-mode", v); if (box) box.checked = v; };
+  try {
+    on = localStorage.getItem("zc:dev") === "1";
+  } catch {
+    /* 저장소 불가 → 기본 숨김 */
+  }
+  const apply = (v) => {
+    document.body.classList.toggle("dev-mode", v);
+    if (box) box.checked = v;
+  };
   apply(on);
   box?.addEventListener("change", () => {
     apply(box.checked);
-    try { localStorage.setItem("zc:dev", box.checked ? "1" : "0"); } catch { /* 무시 */ }
+    try {
+      localStorage.setItem("zc:dev", box.checked ? "1" : "0");
+    } catch {
+      /* 무시 */
+    }
   });
 }
 

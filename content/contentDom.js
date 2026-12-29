@@ -18,8 +18,22 @@
 
   // 문단 취급 블록 태그
   const BLOCK_TAGS = new Set([
-    "P", "DIV", "LI", "UL", "OL", "BLOCKQUOTE", "PRE", "HR",
-    "H1", "H2", "H3", "H4", "H5", "H6", "TABLE", "TR",
+    "P",
+    "DIV",
+    "LI",
+    "UL",
+    "OL",
+    "BLOCKQUOTE",
+    "PRE",
+    "HR",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "TABLE",
+    "TR",
   ]);
 
   // ---------- 탐색 범위: 문서 + 열린 Shadow DOM + 같은 출처 iframe ----------
@@ -32,7 +46,11 @@
       if (el.shadowRoot) collectRoots(el.shadowRoot, out, depth + 1);
       if (el.tagName === "IFRAME") {
         let doc = null;
-        try { doc = el.contentDocument; } catch { /* 교차 출처: 접근 불가 */ }
+        try {
+          doc = el.contentDocument;
+        } catch {
+          /* 교차 출처: 접근 불가 */
+        }
         if (doc) collectRoots(doc, out, depth + 1);
       }
     }
@@ -48,7 +66,10 @@
   // Swiper 캐러셀: 말풍선이 '현재 보이는 슬라이드'에 있는지. 비활성(다른 후보 답변)·복제 슬라이드는 제외
   function isHiddenSlide(chat) {
     const slide = chat.closest(".swiper-slide");
-    return !!slide && (!slide.classList.contains("swiper-slide-active") || slide.classList.contains("swiper-slide-duplicate"));
+    return (
+      !!slide &&
+      (!slide.classList.contains("swiper-slide-active") || slide.classList.contains("swiper-slide-duplicate"))
+    );
   }
 
   // ---------- 본문 텍스트: 문단 구분을 보존하며 읽기 ----------
@@ -59,7 +80,10 @@
     let inline = "";
 
     const flush = () => {
-      const text = inline.replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").trim();
+      const text = inline
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n[ \t]+/g, "\n")
+        .trim();
       if (text) paragraphs.push(text);
       inline = "";
     };
@@ -72,8 +96,11 @@
           const tag = child.tagName;
           if (tag === "BR") inline += "\n";
           else if (tag === "SCRIPT" || tag === "STYLE") continue;
-          else if (BLOCK_TAGS.has(tag)) { flush(); walk(child); flush(); }
-          else walk(child);
+          else if (BLOCK_TAGS.has(tag)) {
+            flush();
+            walk(child);
+            flush();
+          } else walk(child);
         }
       }
     };
@@ -139,5 +166,17 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  Object.assign(Z, { LOADING_SEL, SELECTORS, blockOf, collectRoots, extractParagraphs, fail, isHiddenSlide, isVisible, queryAll, readSpeaker, sleep });
+  Object.assign(Z, {
+    LOADING_SEL,
+    SELECTORS,
+    blockOf,
+    collectRoots,
+    extractParagraphs,
+    fail,
+    isHiddenSlide,
+    isVisible,
+    queryAll,
+    readSpeaker,
+    sleep,
+  });
 })();

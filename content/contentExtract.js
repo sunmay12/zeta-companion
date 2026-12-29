@@ -34,7 +34,10 @@
   // ---------- 디버깅용: 요소를 "div#id.class1.class2" 형태로 표현 ----------
   function describe(el) {
     const id = el.id ? `#${el.id}` : "";
-    const cls = [...el.classList].slice(0, 3).map((c) => `.${c}`).join("");
+    const cls = [...el.classList]
+      .slice(0, 3)
+      .map((c) => `.${c}`)
+      .join("");
     const di = el.hasAttribute("data-index") ? `[data-index=${el.getAttribute("data-index")}]` : "";
     const dk = el.hasAttribute("data-key") ? `[data-key=${el.getAttribute("data-key")}]` : "";
     return el.tagName.toLowerCase() + id + cls + di + dk;
@@ -81,7 +84,11 @@
     const roots = collectRoots();
     const iframes = [...document.querySelectorAll("iframe")];
     const blocked = iframes.filter((f) => {
-      try { return !f.contentDocument; } catch { return true; }
+      try {
+        return !f.contentDocument;
+      } catch {
+        return true;
+      }
     });
     const rootInfo = roots.slice(0, 10).map((r) => ({
       kind: r === document ? "document" : r.nodeType === 11 ? "shadow-root" : "iframe-document",
@@ -93,10 +100,15 @@
       .filter((e) => e.id.toLowerCase().includes("message"))
       .slice(0, 5)
       .map((e) => e.id);
-    const chatLike = queryAll(roots, '[class*="chat"]').slice(0, 5).map((e) => {
-      const hits = [...e.classList].filter((c) => c.includes("chat")).map((c) => `.${c}`).join("");
-      return `${e.tagName.toLowerCase()}${hits}`;
-    });
+    const chatLike = queryAll(roots, '[class*="chat"]')
+      .slice(0, 5)
+      .map((e) => {
+        const hits = [...e.classList]
+          .filter((c) => c.includes("chat"))
+          .map((c) => `.${c}`)
+          .join("");
+        return `${e.tagName.toLowerCase()}${hits}`;
+      });
     return {
       url: location.href,
       isTopFrame: window === window.top,
@@ -121,7 +133,10 @@
     for (const row of queryAll(roots, SELECTORS.row)) {
       if (row.closest(NON_MESSAGE)) continue; // 안내/입력창/로딩 요소 안쪽은 제외
       if (row.parentElement?.closest(SELECTORS.row)) continue; // 다른 행 안에 중첩
-      if (seenIds.has(row.id)) { duplicateRows++; continue; }
+      if (seenIds.has(row.id)) {
+        duplicateRows++;
+        continue;
+      }
       seenIds.add(row.id);
       rows.push(row);
     }
@@ -194,7 +209,8 @@
           const hits = findBubble(chat, row);
           if (!hits || hits.length !== 1) {
             unclassified.push({
-              id, index,
+              id,
+              index,
               reason: hits ? "ambiguous-bubble" : "no-bubble-class",
               path: pathOf(chat),
             });
@@ -217,7 +233,7 @@
             order: messages.length,
             avatar: who.avatar, // 프로필 이미지 alt (이름 표시와 다를 수 있어 참고용)
             avatarSrc: who.avatarSrc, // 프로필 이미지 주소 (3단계)
-            id,    // 디버깅/중복 병합용
+            id, // 디버깅/중복 병합용
             index, // data-index (바깥 행 순번, 한 행 내 말풍선은 모두 같은 값)
             rowKey: key, // 바깥 행 식별자 (id 행이면 row.id, 아니면 data-key) — 전체 수집 순서 검증용
           });
@@ -233,7 +249,10 @@
     // 5) 전체 수집 순서 검증용: 채팅 목록 안 '바깥 래퍼([data-index])' 전부 (비메시지 포함)
     const guideEl = queryAll(roots, `[data-key="${GUIDE_KEY}"]`)[0] || null;
     const guideIdx = guideEl ? Number(guideEl.getAttribute("data-index")) : null;
-    const guide = { present: !!guideEl, index: guideEl && guideEl.getAttribute("data-index") !== "" && Number.isInteger(guideIdx) ? guideIdx : null };
+    const guide = {
+      present: !!guideEl,
+      index: guideEl && guideEl.getAttribute("data-index") !== "" && Number.isInteger(guideIdx) ? guideIdx : null,
+    };
     const logs = queryAll(roots, LOG_SEL);
     const indexItems = queryAll(roots, "[data-index]")
       .filter((el) => !el.parentElement?.closest("[data-index]")) // 가장 바깥 래퍼만
@@ -243,10 +262,17 @@
         const n = Number(raw);
         const dk = el.getAttribute("data-key");
         const innerRow = el.querySelector(SELECTORS.row);
-        const rowIds = [...new Set(queryAll([el], SELECTORS.row).map((r) => r.id).filter(Boolean))]; // 한 래퍼 안 모든 메시지 행 id (슬라이드 변형 등)
+        const rowIds = [
+          ...new Set(
+            queryAll([el], SELECTORS.row)
+              .map((r) => r.id)
+              .filter(Boolean)
+          ),
+        ]; // 한 래퍼 안 모든 메시지 행 id (슬라이드 변형 등)
         let kind = "other";
         if (dk === GUIDE_KEY) kind = "guide";
-        else if (dk === PENDING_USER_KEY) kind = "pending"; // 번호 칸은 있지만 메시지 아님
+        else if (dk === PENDING_USER_KEY)
+          kind = "pending"; // 번호 칸은 있지만 메시지 아님
         else if (el.closest(NON_MESSAGE)) kind = "loading";
         else if (innerRow || el.querySelector(SELECTORS.body)) kind = "message";
         else if (el.querySelector(LOADING_SEL)) kind = "loading";

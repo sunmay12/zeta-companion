@@ -28,7 +28,11 @@
   //  (2) 방향: 보이는 행의 화면 좌표(getBoundingClientRect)로 실제 이동 방향 확인
   function isReverse(sc) {
     let flex = "";
-    try { flex = getComputedStyle(sc).flexDirection; } catch { /* 무시 */ }
+    try {
+      flex = getComputedStyle(sc).flexDirection;
+    } catch {
+      /* 무시 */
+    }
     return flex === "column-reverse" || sc.scrollTop < 0;
   }
 
@@ -36,23 +40,49 @@
     const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
     const rev = isReverse(sc);
     const t = sc.scrollTop;
-    return { rev, max, top: t, sh: sc.scrollHeight, fromTop: Math.max(0, rev ? max + t : t), fromBottom: Math.max(0, rev ? -t : max - t) };
+    return {
+      rev,
+      max,
+      top: t,
+      sh: sc.scrollHeight,
+      fromTop: Math.max(0, rev ? max + t : t),
+      fromBottom: Math.max(0, rev ? -t : max - t),
+    };
   }
 
-  const goTo = (sc, v) => { try { sc.scrollTo({ top: v, behavior: "instant" }); } catch { sc.scrollTop = v; } };
+  const goTo = (sc, v) => {
+    try {
+      sc.scrollTo({ top: v, behavior: "instant" });
+    } catch {
+      sc.scrollTop = v;
+    }
+  };
 
-  const scrollByDy = (sc, dy) => { try { sc.scrollBy({ top: dy, behavior: "instant" }); } catch { sc.scrollTop += dy; } };
+  const scrollByDy = (sc, dy) => {
+    try {
+      sc.scrollBy({ top: dy, behavior: "instant" });
+    } catch {
+      sc.scrollTop += dy;
+    }
+  };
 
-  function setFromBottom(sc, d) { const m = metrics(sc); goTo(sc, m.rev ? -d : m.max - d); }
+  function setFromBottom(sc, d) {
+    const m = metrics(sc);
+    goTo(sc, m.rev ? -d : m.max - d);
+  }
 
-  function setFromTop(sc, d) { const m = metrics(sc); goTo(sc, m.rev ? -(m.max - d) : d); }
+  function setFromTop(sc, d) {
+    const m = metrics(sc);
+    goTo(sc, m.rev ? -(m.max - d) : d);
+  }
 
   // 보이는 행 하나의 화면 좌표를 기억 → 스크롤 후 같은 행 위치와 비교
   function anchorOf(sc) {
     const sr = sc.getBoundingClientRect();
     for (const el of sc.querySelectorAll("[data-index]")) {
       const r = el.getBoundingClientRect();
-      if (r.height > 0 && r.bottom > sr.top + 2 && r.top < sr.bottom - 2) return { key: el.getAttribute("data-key") || el.getAttribute("data-index"), top: r.top };
+      if (r.height > 0 && r.bottom > sr.top + 2 && r.top < sr.bottom - 2)
+        return { key: el.getAttribute("data-key") || el.getAttribute("data-index"), top: r.top };
     }
     return null;
   }
@@ -86,13 +116,19 @@
       return `${rows.length}:${rows[0]?.id || rows[0]?.getAttribute("data-key") || ""}:${rows[rows.length - 1]?.id || rows[rows.length - 1]?.getAttribute("data-key") || ""}:${sc ? sc.scrollHeight : 0}`;
     };
     const t0 = Date.now();
-    let last = sig(), same = 0;
+    let last = sig(),
+      same = 0;
     for (;;) {
       const loading = !!sc && loadingNearTop(sc);
       if (Date.now() - t0 >= (loading ? loadMs : maxMs)) return;
       await sleep(120);
       const now = sig();
-      if (now === last) { if (++same >= 2 && !loading) return; } else { same = 0; last = now; }
+      if (now === last) {
+        if (++same >= 2 && !loading) return;
+      } else {
+        same = 0;
+        last = now;
+      }
     }
   }
 
@@ -127,33 +163,54 @@
     const sc = findScroller();
     const center = async (wrapper) => {
       if (sc) {
-        const r = wrapper.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+        const r = wrapper.getBoundingClientRect(),
+          sr = sc.getBoundingClientRect();
         scrollByDy(sc, r.top - sr.top - (sc.clientHeight - r.height) / 2);
         await settle(sc, 800);
       }
       return findRowWrapper(rowKey);
     };
     let w = findRowWrapper(rowKey);
-    if (w) { w = await center(w); if (w) return { ok: true, status: "rendered", steps: 0 }; }
+    if (w) {
+      w = await center(w);
+      if (w) return { ok: true, status: "rendered", steps: 0 };
+    }
     if (!sc) return fail("ROW_NOT_RENDERED", "스크롤 컨테이너를 찾지 못했어요.", { rowKey });
 
-    const indexes = () => [...sc.querySelectorAll("[data-index]")].filter((el) => !el.parentElement?.closest("[data-index]"))
-      .map((el) => ({ n: Number(el.getAttribute("data-index")), h: el.getBoundingClientRect().height })).filter((x) => Number.isFinite(x.n));
-    let olderSign = -1, flips = 0, wrongStreak = 0, noMove = 0, inRange = 0;
+    const indexes = () =>
+      [...sc.querySelectorAll("[data-index]")]
+        .filter((el) => !el.parentElement?.closest("[data-index]"))
+        .map((el) => ({ n: Number(el.getAttribute("data-index")), h: el.getBoundingClientRect().height }))
+        .filter((x) => Number.isFinite(x.n));
+    let olderSign = -1,
+      flips = 0,
+      wrongStreak = 0,
+      noMove = 0,
+      inRange = 0;
     for (let step = 1; step <= maxSteps; step++) {
       const list = indexes();
-      if (!list.length) { await settle(sc); continue; }
-      const min = Math.min(...list.map((x) => x.n)), max = Math.max(...list.map((x) => x.n));
-      let want = "older";
-      if (Number.isInteger(rowIndex)) want = rowIndex < min ? "older" : rowIndex > max ? "newer" : null;
-      if (want === null) { // 번호는 렌더 범위 안인데 행 없음 → 렌더 대기 후 재확인, 계속 없으면 포기
-        if (++inRange >= 3) return fail("ROW_NOT_RENDERED", "번호 범위 안인데 그 행이 없어요.", { rowKey, rowIndex, min, max });
+      if (!list.length) {
         await settle(sc);
-        w = findRowWrapper(rowKey);
-        if (w) { w = await center(w); if (w) return { ok: true, status: "rendered", steps: step }; }
         continue;
       }
-      const m0 = metrics(sc), a0 = anchorOf(sc);
+      const min = Math.min(...list.map((x) => x.n)),
+        max = Math.max(...list.map((x) => x.n));
+      let want = "older";
+      if (Number.isInteger(rowIndex)) want = rowIndex < min ? "older" : rowIndex > max ? "newer" : null;
+      if (want === null) {
+        // 번호는 렌더 범위 안인데 행 없음 → 렌더 대기 후 재확인, 계속 없으면 포기
+        if (++inRange >= 3)
+          return fail("ROW_NOT_RENDERED", "번호 범위 안인데 그 행이 없어요.", { rowKey, rowIndex, min, max });
+        await settle(sc);
+        w = findRowWrapper(rowKey);
+        if (w) {
+          w = await center(w);
+          if (w) return { ok: true, status: "rendered", steps: step };
+        }
+        continue;
+      }
+      const m0 = metrics(sc),
+        a0 = anchorOf(sc);
       const edge = want === "older" ? m0.fromTop <= 1 : m0.fromBottom <= 2;
       if (edge) return fail("ROW_NOT_RENDERED", "끝까지 갔지만 그 행이 없어요.", { rowKey, rowIndex, min, max });
       const avgH = list.reduce((a, x) => a + x.h, 0) / list.length || sc.clientHeight / 5;
@@ -162,18 +219,41 @@
       scrollByDy(sc, (want === "older" ? olderSign : -olderSign) * px);
       await sleep(60);
       const mv = movement(a0, anchorOf(sc), m0, metrics(sc));
-      if (mv !== "none" && mv !== want) { // 반대로 움직임: 연속 2번일 때만 방향 부호 보정
-        if (++wrongStreak >= 2) { wrongStreak = 0; if (++flips > 1) return fail("SCROLL_DIRECTION", "스크롤 방향을 확인하지 못했어요."); olderSign = -olderSign; }
+      if (mv !== "none" && mv !== want) {
+        // 반대로 움직임: 연속 2번일 때만 방향 부호 보정
+        if (++wrongStreak >= 2) {
+          wrongStreak = 0;
+          if (++flips > 1) return fail("SCROLL_DIRECTION", "스크롤 방향을 확인하지 못했어요.");
+          olderSign = -olderSign;
+        }
         continue;
       }
       wrongStreak = 0;
-      if (mv === "none") { if (++noMove >= 3) return fail("SCROLL_NOT_MOVING", "채팅 목록이 움직이지 않아요.", { rowKey }); } else noMove = 0;
+      if (mv === "none") {
+        if (++noMove >= 3) return fail("SCROLL_NOT_MOVING", "채팅 목록이 움직이지 않아요.", { rowKey });
+      } else noMove = 0;
       await settle(sc);
       w = findRowWrapper(rowKey);
-      if (w) { w = await center(w); if (w) return { ok: true, status: "rendered", steps: step }; }
+      if (w) {
+        w = await center(w);
+        if (w) return { ok: true, status: "rendered", steps: step };
+      }
     }
     return fail("ROW_NOT_RENDERED", "이동 횟수 한도에 도달했어요.", { rowKey, rowIndex });
   }
 
-  Object.assign(Z, { anchorOf, findScroller, goTo, handleGotoRow, handleScrollRestore, handleScrollSave, metrics, movement, scrollByDy, setFromBottom, setFromTop, settle });
+  Object.assign(Z, {
+    anchorOf,
+    findScroller,
+    goTo,
+    handleGotoRow,
+    handleScrollRestore,
+    handleScrollSave,
+    metrics,
+    movement,
+    scrollByDy,
+    setFromBottom,
+    setFromTop,
+    settle,
+  });
 })();

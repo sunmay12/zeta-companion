@@ -62,15 +62,21 @@ async function onTabNavigated(tabId, url) {
   const room = self.ZetaCollectStore.roomIdFromUrl(url);
   for (const m of await runningJobsOfTab(tabId)) {
     if (m.roomId === room) continue;
-    await self.ZetaCollectStore.patchMeta(m.roomId, { state: "paused", reason: "ROOM_CHANGED" }, undefined, (cur) => RUNNING.includes(cur.state));
-    chrome.tabs.sendMessage(tabId, { type: MSG_COLLECT_PAUSE, reason: "ROOM_CHANGED", roomId: m.roomId }).catch(() => {}); // 모든 프레임
+    await self.ZetaCollectStore.patchMeta(m.roomId, { state: "paused", reason: "ROOM_CHANGED" }, undefined, (cur) =>
+      RUNNING.includes(cur.state)
+    );
+    chrome.tabs
+      .sendMessage(tabId, { type: MSG_COLLECT_PAUSE, reason: "ROOM_CHANGED", roomId: m.roomId })
+      .catch(() => {}); // 모든 프레임
   }
 }
 
 // 새로고침·탭 종료: 페이지 스크립트가 사라짐 → 중단 표시 (살아 있으면 다음 하트비트가 running으로 바로잡음)
 async function markInterrupted(tabId, reason) {
   for (const m of await runningJobsOfTab(tabId)) {
-    await self.ZetaCollectStore.patchMeta(m.roomId, { state: "interrupted", reason }, undefined, (cur) => RUNNING.includes(cur.state));
+    await self.ZetaCollectStore.patchMeta(m.roomId, { state: "interrupted", reason }, undefined, (cur) =>
+      RUNNING.includes(cur.state)
+    );
   }
 }
 
@@ -83,7 +89,9 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   else if (changeInfo.status === "loading") markInterrupted(tabId, "PAGE_RELOADED").catch(() => {});
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => { markInterrupted(tabId, "TAB_CLOSED").catch(() => {}); });
+chrome.tabs.onRemoved.addListener((tabId) => {
+  markInterrupted(tabId, "TAB_CLOSED").catch(() => {});
+});
 
 // 탭 전환 시
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
