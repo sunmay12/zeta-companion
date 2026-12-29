@@ -16,6 +16,9 @@
     const now = deps.now || (() => new Date().toISOString());
     const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
     const onChange = deps.onChange || (() => {});
+    const onPerf = deps.onPerf || (() => {}); // 계측 결과 수신(숫자만, 대화 내용 없음)
+    const tick = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    const ms = (t) => Math.round((tick() - t) * 10) / 10;
     const A0 = config.analysis;
     const A = {
       ...A0,
@@ -262,6 +265,9 @@
         error: null,
         changes: null,
       };
+      const perf = { startedAt: now(), prepMs: 0, totalMs: 0, initial: null, messages: 0, calls: [] }; // 구간별 소요(ms)
+      const tRun = tick();
+      out.perf = perf;
       let analysis = null,
         conv = null;
       // 남은 작업 기록(체크포인트): 완료된 청크는 메시지 상태(completed)로 이미 저장돼 있고, 남은 메시지는 pending → 다음 실행이 이어서 처리
@@ -373,6 +379,18 @@
 
         await emit(roomId);
         const provider = adapter.create(config);
+        // 시도마다 걸린 시간·토큰 기록 (재시도 포함). 동작은 provider.analyze 그대로
+        const timedAnalyze = async (rec, req, opts) => {
+          const t = tick();
+          try {
+            const r = await provider.analyze(req, opts);
+            rec.attempts.push({ ms: ms(t), ok: true, ...(provider.lastMeta || {}) });
+            return r;
+          } catch (e) {
+            rec.attempts.push({ ms: ms(t), err: e?.code || "UNKNOWN", ...(provider.lastMeta || {}) });
+            throw e;
+          }
+        };
         const totalPending = pending.length;
         const initial = !analysis.analysisState.initialAnalysisCompleted;
         let doneCount = 0;
@@ -397,6 +415,10 @@
           await store.commit(roomId, { conversation: conv, analysis }, area);
         };
 
+        perf.prepMs = ms(tRun); // 데이터 준비(저장소 읽기·정리·백업·청크 나누기)
+        perf.initial = initial;
+        perf.messages = totalPending;
+        perf.chunks = queue.length;
         let gapNeeded = false;
         let roleReviewPending = core.needsRoleReview(analysis); // 분류 기준 버전이 다른 기존 분석 → 이번 실행에서 재평가
         while (queue.length) {
@@ -423,8 +445,10 @@
             chunk: out.chunks + out.skipped + 1,
           });
           await emit(roomId);
+          const tGap = tick();
           if (gapNeeded && A.requestGapMs) await abortableSleep(A.requestGapMs, signal);
           gapNeeded = true;
+          const gapMs = ms(tGap);
           if (signal.aborted) {
             out.cancelled = true;
             break;
@@ -446,6 +470,20 @@
             if (m.type !== "narration" && m.speaker)
               lineCounts.set(core.nameKey(m.speaker), (lineCounts.get(core.nameKey(m.speaker)) || 0) + 1);
           const roleReviewNow = roleReviewPending && chronology !== "backfill";
+          const rec = {
+            kind: "main",
+            msgs: chunk.length,
+            gapMs: 0,
+            promptMs: 0,
+            apiMs: 0,
+            attempts: [],
+            validateMs: 0,
+            mergeMs: 0,
+            commitMs: 0,
+          };
+          perf.calls.push(rec);
+          rec.gapMs = gapMs;
+          const tPrompt = tick();
           const prompt = core.buildPrompt({
             chunk: plain,
             analysis,
@@ -457,24 +495,33 @@
             maxContextChars: A.previousContextMaxChars,
             maxProfileChars: A.maxProfileChars,
           });
+          rec.promptMs = ms(tPrompt);
+          rec.promptChars = { system: prompt.system.length, user: prompt.user.length };
 
           let resp, validated;
           out.calls += 1; // 요청 묶음 수 (재시도 제외)
+          const tApi = tick();
           try {
             resp = await withRetry(
               () =>
-                provider.analyze(
+                timedAnalyze(
+                  rec,
                   { prompt, messages: plain, previousAnalysis: analysis, profiles },
                   { apiKey: s2.apiKey, signal }
                 ),
               signal,
               roomId
             );
+            rec.apiMs = ms(tApi); // 재시도 대기 포함 총 시간
+            const tVal = tick();
             validated = core.validateResponse(resp.data, {
               allowedIds: new Set(chunk.map((m) => m.id)),
               texts: new Map(chunk.map((m) => [m.id, m.content || ""])),
             });
+            rec.validateMs = ms(tVal);
           } catch (err) {
+            rec.apiMs = rec.apiMs || ms(tApi);
+            rec.error = err?.code || "UNKNOWN";
             if (SOFT.has(err?.code)) {
               if (chunk.length > 1) {
                 // 묶음 문제 가능 → 반으로 나눠 재시도 (앞쪽부터 순서대로)
@@ -497,6 +544,19 @@
           // 사건 누락 검토(2차): 1차 응답이 스스로 "빠진 사건이 있을 수 있음"이라고 한 경우에만 한 번 더 확인 (호출 낭비 방지, 실패해도 1차 결과 유지)
           const er = validated.value.eventReview;
           if (er && er.complete === false && A.eventReviewPass !== false && !signal.aborted) {
+            const rec2 = {
+              kind: "review",
+              msgs: chunk.length,
+              gapMs: 0,
+              promptMs: 0,
+              apiMs: 0,
+              attempts: [],
+              validateMs: 0,
+              mergeMs: 0,
+              commitMs: 0,
+            };
+            perf.calls.push(rec2);
+            const tApi2 = tick();
             try {
               out.calls += 1;
               const p2 = core.buildPrompt({
@@ -510,25 +570,31 @@
                 maxProfileChars: A.maxProfileChars,
                 review: { missing: er.missing, extracted: validated.value.events },
               });
+              rec2.promptChars = { system: p2.system.length, user: p2.user.length };
               const r2 = await withRetry(
                 () =>
-                  provider.analyze(
+                  timedAnalyze(
+                    rec2,
                     { prompt: p2, messages: plain, previousAnalysis: analysis, profiles },
                     { apiKey: s2.apiKey, signal }
                   ),
                 signal,
                 roomId
               );
+              rec2.apiMs = ms(tApi2);
               const v2 = core.validateResponse(r2.data, {
                 allowedIds: new Set(chunk.map((m) => m.id)),
                 texts: new Map(chunk.map((m) => [m.id, m.content || ""])),
               });
               validated.value.events = [...validated.value.events, ...v2.value.events]; // 중복은 병합 단계에서 같은 사건으로 통합
               out.eventReviewAdded = v2.value.events.length;
-            } catch {
+            } catch (e2) {
+              rec2.apiMs = rec2.apiMs || ms(tApi2);
+              rec2.error = e2?.code || "UNKNOWN";
               /* 검토 실패는 무시 */
             }
           }
+          const tMerge = tick();
           const merged = core.mergeAnalysis(analysis, validated.value, {
             now: now(),
             chunk: plain,
@@ -539,6 +605,7 @@
             profileTexts: profiles.map((p) => p.description || ""),
             profiles,
           });
+          rec.mergeMs = ms(tMerge);
           analysis = merged.analysis;
           if (roleReviewNow) {
             analysis.roleCriteria = core.ROLE_CRITERIA;
@@ -565,7 +632,9 @@
           analysis.analysisState.status = "ok";
           analysis.analysisState.lastError = null;
           analysis.analysisState.lastWarnings = validated.warnings.length;
+          const tCommit = tick();
           await commit();
+          rec.commitMs = ms(tCommit);
           out.chunks += 1;
           out.analyzed += chunk.length;
           doneCount += chunk.length;
@@ -626,6 +695,14 @@
         }
         return out;
       } finally {
+        perf.totalMs = ms(tRun);
+        if (perf.calls.length) {
+          try {
+            onPerf(roomId, perf);
+          } catch {
+            /* 계측 실패 무시 */
+          }
+        }
         running.delete(roomId);
         ctrls.delete(roomId);
         cancelling.delete(roomId);

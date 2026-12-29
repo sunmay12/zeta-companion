@@ -69,6 +69,11 @@
       adapter: window.ModelAdapter,
       config: window.ZetaAIConfig,
       getProfiles,
+      onPerf: (roomId, perf) => {
+        // 구간별 소요 시간(숫자만). 콘솔에서 __zcPerf 로도 확인
+        window.__zcPerf = perf;
+        console.info("[zc-perf]", JSON.stringify(perf));
+      },
       onChange: (roomId, st) => {
         // 분석 중 진행 알림은 1.5초에 한 번만 화면 갱신 (저장소 재조회 줄임), 상태가 바뀌는 순간은 즉시
         window.ZetaRoomJobs?.noteAi(

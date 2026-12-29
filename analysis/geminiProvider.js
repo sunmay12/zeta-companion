@@ -22,6 +22,7 @@
 
     async analyze(request, { apiKey, signal } = {}) {
       if (!apiKey) throw new ProviderError("NO_API_KEY", "Gemini API Key가 없어요.");
+      this.lastMeta = null; // 이번 요청의 토큰 수(계측용)
       const { model, baseUrl, timeoutMs, maxOutputTokens, temperature } = this.cfg;
       const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
 
@@ -122,6 +123,13 @@
     }
 
     #parse(json, model) {
+      const um = json?.usageMetadata; // 계측용 토큰 수(숫자만)
+      this.lastMeta = {
+        finish: json?.candidates?.[0]?.finishReason ?? null,
+        inTok: um?.promptTokenCount ?? null,
+        outTok: um?.candidatesTokenCount ?? null,
+        thoughtTok: um?.thoughtsTokenCount ?? null,
+      };
       const block = json?.promptFeedback?.blockReason;
       if (block) throw new ProviderError("BLOCKED", "AI가 이 대화를 처리하지 않았어요 (안전 정책).");
 
