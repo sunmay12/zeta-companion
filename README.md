@@ -1,8 +1,8 @@
-# Zeta Companion
+# zeta companion
 
 ### 이야기 속 모든 것을 한눈에
 
-Zeta Companion은 [제타(zeta-ai.io)](https://zeta-ai.io/)의 긴 채팅 대화를 수집하고 AI로 분석해, **등장인물 · 스토리 요약 · 인물 관계도**를 정리해 주는 Chrome 확장 프로그램입니다.
+zeta companion은 [제타(zeta-ai.io)](https://zeta-ai.io/)의 긴 채팅 대화를 수집하고 AI로 분석해, **등장인물 · 스토리 요약 · 인물 관계도**를 정리해 주는 Chrome 확장 프로그램입니다.
 
 수백, 수천 개의 메시지를 다시 읽지 않아도 이야기의 흐름과 캐릭터들의 관계를 한눈에 확인할 수 있습니다.
 
@@ -36,7 +36,7 @@ Zeta Companion은 [제타(zeta-ai.io)](https://zeta-ai.io/)의 긴 채팅 대화
    <img width="700" height="450" alt="설명1" src="https://github.com/user-attachments/assets/8b04a66e-b71a-4b95-8e0a-56d12dcde21c" />
 
 8. 압축을 해제한 폴더 중 `manifest.json` 파일이 들어 있는 폴더를 선택합니다.
-9. 설치가 완료되면 Chrome 확장 프로그램 목록에서 Zeta Companion을 확인할 수 있습니다.
+9. 설치가 완료되면 Chrome 확장 프로그램 목록에서 zeta companion을 확인할 수 있습니다.
     
     <img width="700" height="350" alt="설명2" src="https://github.com/user-attachments/assets/f99d2c72-7cd1-4ca6-8bed-a44ad68dad6e" />
 
@@ -45,7 +45,7 @@ Zeta Companion은 [제타(zeta-ai.io)](https://zeta-ai.io/)의 긴 채팅 대화
 ### 1. 확장 프로그램 설정하기
 
 1. [제타](https://zeta-ai.io/)에 접속합니다.
-2. Chrome 확장 프로그램 목록에서 Zeta Companion을 실행합니다.
+2. Chrome 확장 프로그램 목록에서 zeta companion을 실행합니다.
 
    <img width="500" height="510" alt="창 열기" src="https://github.com/user-attachments/assets/7c8cfcc8-c05d-4f4d-a8f3-ecd0fe4e79dc" />  <br>
 
